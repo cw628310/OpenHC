@@ -31,7 +31,7 @@
 
 ## 状态
 
-第一个预览版。有线、无线投屏已在一台安卓 10 车机和一部鸿蒙系统的华为手机上验证，其他车机和手机还没测过，欢迎反馈。
+第一个预览版。有线、无线投屏已在一台BYD 安卓 10 车机和一部鸿蒙系统的华为手机上验证，其他车机和手机还没测过，欢迎反馈。
 
 已知限制：
 
@@ -62,7 +62,7 @@
 ## 致谢
 
 - **[DiPlay](https://github.com/shihabal3amri/DiPlay)**（作者 [shihabal3amri](https://github.com/shihabal3amri)）：安卓车机上的开源 CarPlay 接收端。
-  OpenHC 的很多思路和做法参考了它，例如全屏显示的处理方式和这份说明的组织方式。感谢作者的开源分享。
+  OpenHC 的很多思路和做法参考了它。感谢作者的开源分享。
 - **OpenHarmony security_device_auth**：配对认证部分的代码移植自它（Apache-2.0）。
   用到的其他第三方组件和许可见 [第三方声明](docs/THIRD_PARTY_NOTICES.md)。
 
