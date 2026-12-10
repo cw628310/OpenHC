@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.wireless
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
@@ -13,10 +14,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.platform.bluetooth.BleBeacon
 import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.settings.AppSettings
+import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.AutoConnectMode
 import io.github.gcbond.openhc.settings.WirelessPreferences
 
@@ -68,17 +71,21 @@ internal class WirelessStartFlow(
             BluetoothStatus.adapter(activity)?.let { BleBeacon.support(it) is BleBeacon.Support.Available } == true,
         ) == AutoConnectMode.BEACON
         val askAdvertise = bleMode && WirelessPermissions.advertise(sdk).any { !granted(it) }
-        if (missing.isEmpty() && !askNotifications && !askAdvertise) {
+        // 录音权限：无线这条路以前从来不问，全新安装后没有它就不声明车机麦克风，
+        // 连带虚拟 Modem（通话音频通道）也不声明，手机就把通话声音全留在自己身上。
+        val askMic = needMicPermission()
+        if (missing.isEmpty() && !askNotifications && !askAdvertise && !askMic) {
             controller().start()
             return
         }
         if (askNotifications) settings.notificationPermissionAsked = true
-        val request = if (missing.isEmpty()) {
+        val base = if (missing.isEmpty()) {
             (if (askAdvertise) WirelessPermissions.advertise(sdk) else emptyList()) +
                 (if (askNotifications) listOf(WirelessPermissions.POST_NOTIFICATIONS) else emptyList())
         } else {
             WirelessPermissions.toRequest(sdk, askNotifications, askAdvertise)
         }
+        val request = if (askMic) base + MIC_PERMISSION else base
         Log.i(TAG, "申请权限：${request.joinToString()}")
         try {
             launcher.launch(request.toTypedArray())
@@ -131,6 +138,24 @@ internal class WirelessStartFlow(
             Log.i(TAG, "权限没有给全：$denied")
             controller().reportBlocked(denied)
         }
+    }
+
+    /**
+     * 要不要顺带申请录音权限：设置里开着车机麦克风、还没拿到权限、且没自动问过。
+     *
+     * 为什么必须问：ReceiverConfig 里虚拟 Modem（通话音频的服务声明）跟着麦克风走，
+     * virtualModem = if (mic != null)。没有录音权限就不声明车机麦克风，虚拟 Modem 跟着不声明，
+     * 手机认为车机没有通话音频通道，通话声音全留在手机上。以前只有有线那条路在开始前问，
+     * 无线这条路从来不问，全新安装或清过数据之后无线连接通话必然没声音。
+     */
+    private fun needMicPermission(): Boolean {
+        val audio = AudioPreferences(activity)
+        if (!audio.micEnabled) return false
+        if (MicPermission.granted(activity)) return false
+        if (audio.micPermissionAsked) return false
+        audio.micPermissionAsked = true
+        Log.i(TAG, "申请录音权限：无线连接要用车机麦克风（也决定通话音频通道能不能声明）")
+        return true
     }
 
     /** 打开本应用的系统设置页，让用户手动开运行时权限（「修改系统设置」另见 [openWriteSettings]）。 */
@@ -215,6 +240,8 @@ internal class WirelessStartFlow(
         }
 
     private companion object {
+        /** 录音权限（车机麦克风、通话音频通道）。 */
+        private val MIC_PERMISSION = listOf(Manifest.permission.RECORD_AUDIO)
         const val TAG = "OpenHC-Wireless"
     }
 }
