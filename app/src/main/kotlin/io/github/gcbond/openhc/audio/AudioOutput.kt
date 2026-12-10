@@ -1,6 +1,9 @@
 package io.github.gcbond.openhc.audio
 
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioBus
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioCodec
@@ -82,12 +85,54 @@ internal class AudioOutput(
         )
     }
 
+    /** 控制连接连续音频：纯音乐用厚缓冲，吸收换号和 TCP 到达抖动。 */
+    private val continuousTuning = AudioTuning(
+        startMillis = 1_000,
+        targetMillis = 1_500,
+        maxMillis = 3_000,
+        trackMillis = 300,
+        startWindowMillis = 0,
+        trimHoldMillis = 600_000,
+        extraDelayMillis = tuning.extraDelayMillis,
+        lowLatency = false,
+        mediaStream = tuning.mediaStream,
+        navigationStream = tuning.navigationStream,
+    )
+
+    /** 导航是短句，使用比音乐短、比默认厚的独立缓冲。 */
+    private val navigationTuning = AudioTuning(
+        startMillis = 500,
+        targetMillis = 800,
+        maxMillis = 1_500,
+        trackMillis = 150,
+        startWindowMillis = 0,
+        trimHoldMillis = 600_000,
+        extraDelayMillis = tuning.extraDelayMillis,
+        lowLatency = false,
+        mediaStream = tuning.mediaStream,
+        navigationStream = tuning.navigationStream,
+    )
+
+    /** lane 稳定判定：multiBus 关时，所有包都可能报 MEDIA，只能靠收包时序区分音乐和导航。 */
+    private data class LaneKey(val session: String, val lane: Long)
+
+    private val laneLastAt = HashMap<LaneKey, Long>()
+    private val laneRun = HashMap<LaneKey, Int>()
+    private val laneUsage = HashMap<LaneKey, AudioUsage>()
+    private var musicLane: LaneKey? = null
+    private val navDemoted = HashSet<LaneKey>()
+    private var navUntil = 0L
+
+    /** 分流焦点消息是否已经触发过一次「把误建的媒体流重建成导航流」。 */
+    private var splitRerouted = false
+
     /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
     private var capture: AudioCapture? = null
 
     /** 一路一个播放器：键是（数据会话、SSRC、通道）。 */
     private val streams = LinkedHashMap<StreamKey, Stream>()
-    private val unsupportedSessions = HashSet<String>()
+    /** 已经报过「放不了」的格式（会话 + 采样参数），只用来避免日志刷屏，不再用来禁整个会话。 */
+    private val unsupportedLogged = HashSet<String>()
 
     /** 焦点决定的各用途音量（新建的播放器也照这个设）。 */
     private val volumes = EnumMap<AudioUsage, Float>(AudioUsage::class.java)
@@ -103,6 +148,31 @@ internal class AudioOutput(
     private var focus: AudioFocusController? = null
     private var closed = false
     private var muted = 0L
+
+    /** 导航那一路是不是正在出声；只在安卓 8.0 以下由我们自己压低音乐时用。 */
+    private var navigationSounding = false
+
+    /** 主线程 Handler：焦点丢失后的短暂宽限计时用。 */
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 还没到点的「音乐静音」任务；宽限期内焦点又回来就撤掉它。 */
+    private var muteTask: Runnable? = null
+
+    /**
+     * 还没到点的「告诉手机暂停」任务。车机焦点被别的应用短暂抢一下时，先不惊动手机；
+     * 宽限期内焦点回来就撤掉它，手机根本没收到暂停，也就没有恢复慢的问题。
+     */
+    private var phonePauseTask: Runnable? = null
+
+    /** 已经告诉过手机暂停 / 停下 / 压低、还没告诉它接着放。拿回焦点时据此决定要不要发恢复。 */
+    private var phoneToldLoss = false
+
+    /**
+     * 安卓 8.0 起系统会自己压低；更老的系统在导航申请焦点时由焦点策略压低。
+     * 只有「导航不申请焦点 + 安卓 8.0 以下」才需要这里手动压低，避免和焦点策略重复压两次。
+     */
+    private val manualNavigationDuck =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O && !prefs.navigationRequestsFocus
 
     /**
      * 视频是不是在播（决定音乐用厚缓冲还是薄缓冲）。
@@ -140,6 +210,13 @@ internal class AudioOutput(
                 is AudioPlayer.Event.Starved -> sound(false)
                 is AudioPlayer.Event.Failed -> if (event.fatal) sound(false)
                 else -> Unit
+            }
+            if (key.route == AudioRoute.NAVIGATION) {
+                when (event) {
+                    is AudioPlayer.Event.Started, is AudioPlayer.Event.Resumed -> duckForNavigation(true)
+                    is AudioPlayer.Event.Starved -> duckForNavigation(false)
+                    else -> Unit
+                }
             }
         }
 
@@ -227,6 +304,10 @@ internal class AudioOutput(
             }
             val control = packet.stream.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
             val now = SystemClock.elapsedRealtime()
+            // 声明了多音频总线时，core 已按 SSRC 里的 bus/usage 做确定性路由；只有没声明时才需要看收包时序猜。
+            if (!prefs.multiBus && packet.route == AudioRoute.MEDIA) {
+                noteLane(LaneKey(packet.stream.dataSessionId, packet.lane), now)
+            }
             if (control) {
                 lastControlAudioAt = now
             } else {
@@ -284,6 +365,10 @@ internal class AudioOutput(
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
+        muteTask?.let { main.removeCallbacks(it) }
+        muteTask = null
+        phonePauseTask?.let { main.removeCallbacks(it) }
+        phonePauseTask = null
         val all = synchronized(lock) {
             if (closed) return
             closed = true
@@ -304,26 +389,112 @@ internal class AudioOutput(
 
     /** 焦点控制在第一次用到时才建（没有声音的连接不开线程）。连接关掉之后为 null。 */
     private fun focusController(): AudioFocusController? = synchronized(lock) {
-        focus ?: if (closed) null else AudioFocusController(app, FocusListener()).also { focus = it }
+        focus ?: if (closed) null else AudioFocusController(
+            app,
+            FocusListener(),
+            navigationRequestsFocus = prefs.navigationRequestsFocus,
+            duckRatio = prefs.duckRatio,
+        ).also { focus = it }
+    }
+
+    /** 导航出声时把音乐压低（只用于安卓 8.0 以下；8.0 起系统自己会压）。 */
+    private fun duckForNavigation(on: Boolean) {
+        if (!manualNavigationDuck) return
+        synchronized(lock) {
+            if (closed || navigationSounding == on) return
+            navigationSounding = on
+            val mediaVolume = volumes[AudioUsage.MEDIA] ?: 1f
+            val target = if (on) mediaVolume * prefs.duckRatio else mediaVolume
+            for (stream in streams.values) {
+                if (stream.usage == AudioUsage.MEDIA) stream.player.setVolume(target)
+            }
+            Log.i(TAG, "[$attemptId] 导航${if (on) "出声，音乐压到 ${"%.0f%%".format(prefs.duckRatio * 100)}" else "播完，音乐恢复"}")
+        }
+    }
+
+    /**
+     * 焦点控制算出的音量。媒体静音（0）先压 [FOCUS_GRACE_MILLIS]：被别的应用短暂抢一下焦点时音乐不断音；
+     * 宽限内焦点回来（音量恢复 > 0）就撤掉这次静音。压低、其它用途、恢复都立即生效。
+     */
+    private fun onFocusVolume(usage: AudioUsage, volume: Float) {
+        if (usage != AudioUsage.MEDIA || volume > 0f) {
+            muteTask?.let { main.removeCallbacks(it) }
+            muteTask = null
+            applyVolume(usage, volume)
+            return
+        }
+        if (muteTask != null) return
+        val task = Runnable {
+            synchronized(lock) { muteTask = null }
+            applyVolume(usage, 0f)
+            Log.i(TAG, "[$attemptId] 媒体焦点丢了超过 ${FOCUS_GRACE_MILLIS}ms，音乐静音")
+        }
+        muteTask = task
+        main.postDelayed(task, FOCUS_GRACE_MILLIS)
+    }
+
+    private fun applyVolume(usage: AudioUsage, volume: Float) {
+        synchronized(lock) {
+            if (closed) return
+            volumes[usage] = volume
+            for (stream in streams.values) if (stream.usage == usage) stream.player.setVolume(volume)
+        }
     }
 
     private inner class FocusListener : AudioFocusController.Listener {
         override fun onVolume(usage: AudioUsage, volume: Float) {
-            synchronized(lock) {
-                volumes[usage] = volume
-                for (stream in streams.values) if (stream.usage == usage) stream.player.setVolume(volume)
-            }
+            onFocusVolume(usage, volume)
         }
 
         override fun onPhoneChange(change: AudioFocusPolicy.PhoneChange) {
-            val message = when (change) {
-                AudioFocusPolicy.PhoneChange.GAINED -> CarAudioFocus.GAINED
-                AudioFocusPolicy.PhoneChange.LOST -> CarAudioFocus.LOST
-                AudioFocusPolicy.PhoneChange.LOST_TRANSIENT -> CarAudioFocus.LOST_TRANSIENT
-                AudioFocusPolicy.PhoneChange.DUCK -> CarAudioFocus.DUCK
+            when (change) {
+                AudioFocusPolicy.PhoneChange.GAINED -> {
+                    val told = synchronized(lock) {
+                        phonePauseTask?.let { main.removeCallbacks(it) }
+                        phonePauseTask = null
+                        phoneToldLoss.also { phoneToldLoss = false }
+                    }
+                    // 只对真正通知过手机的恢复才发；宽限期内被撤掉的短暂暂停，手机没收到暂停，也就不必发恢复。
+                    if (told) {
+                        if (synchronized(lock) { closed }) return
+                        tellPhone(CarAudioFocus.GAINED)
+                    }
+                }
+                AudioFocusPolicy.PhoneChange.LOST_TRANSIENT -> {
+                    // 短暂失去焦点先压 [FOCUS_GRACE_MILLIS] 再告诉手机暂停：被别的应用抢一下时不惊动手机。
+                    if (synchronized(lock) { closed || phonePauseTask != null }) return
+                    val task = Runnable {
+                        val proceed = synchronized(lock) {
+                            phonePauseTask = null
+                            if (closed) false else { phoneToldLoss = true; true }
+                        }
+                        if (proceed) {
+                            Log.i(TAG, "[$attemptId] 手机焦点短暂失去超过 ${FOCUS_GRACE_MILLIS}ms，告诉手机暂停")
+                            tellPhone(CarAudioFocus.LOST_TRANSIENT)
+                        }
+                    }
+                    synchronized(lock) { phonePauseTask = task }
+                    main.postDelayed(task, FOCUS_GRACE_MILLIS)
+                }
+                AudioFocusPolicy.PhoneChange.LOST -> {
+                    synchronized(lock) {
+                        phonePauseTask?.let { main.removeCallbacks(it) }
+                        phonePauseTask = null
+                        phoneToldLoss = true
+                        if (closed) return
+                    }
+                    tellPhone(CarAudioFocus.LOST)
+                }
+                AudioFocusPolicy.PhoneChange.DUCK -> {
+                    synchronized(lock) {
+                        phonePauseTask?.let { main.removeCallbacks(it) }
+                        phonePauseTask = null
+                        phoneToldLoss = true
+                        if (closed) return
+                    }
+                    tellPhone(CarAudioFocus.DUCK)
+                }
             }
-            if (synchronized(lock) { closed }) return
-            tellPhone(message)
         }
 
         override fun onLog(message: String) {
@@ -360,14 +531,22 @@ internal class AudioOutput(
             else -> AudioUsage.MEDIA
         }
         val controller = focusController() ?: return
+        // 分流焦点消息晚于首个音频包：第 0 路可能已经按媒体建了播放器，趁现在按导航/语音重建。
+        if (message.split && message.action != PhoneAudioFocus.Action.ABANDON_ALL) rerouteSplitOnce(usage)
         when (message.action) {
-            PhoneAudioFocus.Action.REQUEST ->
+            PhoneAudioFocus.Action.REQUEST -> {
+                // 导航或语音助手请求焦点 → 打开导航优先窗口。
+                if (usage == AudioUsage.NAVIGATION || usage == AudioUsage.ASSISTANT) noteNavFocus()
                 controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
+            }
             PhoneAudioFocus.Action.ABANDON ->
                 if (message.split || usage != AudioUsage.MEDIA || route == null || route == AudioRoute.MEDIA) {
                     controller.phoneAbandoned(usage)
                 }
-            PhoneAudioFocus.Action.ABANDON_ALL -> controller.phoneAbandonedAll()
+            PhoneAudioFocus.Action.ABANDON_ALL -> {
+                clearNavFocus()
+                controller.phoneAbandonedAll()
+            }
             PhoneAudioFocus.Action.POLICY, PhoneAudioFocus.Action.OTHER -> Unit
         }
     }
@@ -384,6 +563,119 @@ internal class AudioOutput(
     }
 
     /**
+     * 一条 lane 又收到一个包：更新 burst 计数、最近活跃时间、以及是否认定为音乐。
+     * 只在 route 仍是 MEDIA（multiBus 关）时调用；route 自己说导航就是导航。
+     */
+    private fun noteLane(key: LaneKey, now: Long) = synchronized(lock) {
+        val last = laneLastAt[key]
+        val gap = if (last != null) now - last else Long.MAX_VALUE
+        laneLastAt[key] = now
+
+        // gap 够大 → lane 安静了很久，之前的用途判定作废。
+        if (gap >= MUSIC_SWITCH_SILENCE_MILLIS) {
+            val hadUsage = laneUsage.remove(key)
+            navDemoted.remove(key)
+            val current = musicLane
+            val currentSilent = current?.let { now - (laneLastAt[it] ?: 0) } ?: Long.MAX_VALUE
+            // 新出现的 lane 不要在音乐还在响时抢走 musicLane；只有原来没有音乐、或音乐已经静了很久才接管。
+            if (current == null || current == key || currentSilent >= MUSIC_SWITCH_SILENCE_MILLIS) {
+                musicLane = key
+            }
+            val extra = hadUsage?.let { "（上一轮是 ${it.label}，作废）" }.orEmpty()
+            Log.i(TAG, "[$attemptId] ${labelOf(key)} 安静 $gap ms 后又接着收包，按音乐放$extra")
+        }
+
+        // gap 小于 burst 阈值 → 同一个 burst 继续累加 run；否则重置为 1（新 burst 或新 lane）。
+        val run = if (gap < BURST_GAP_MILLIS) (laneRun[key] ?: 0) + 1 else 1
+        laneRun[key] = run
+
+        if (last == null) Log.i(TAG, "[$attemptId] 新的一路在收包：${labelOf(key)}（音源 ${key.session}）")
+
+        // 这条 lane 连放够多、又没被标记过导航 → 看看是不是可以接管 musicLane。
+        if (run >= MUSIC_RUN_PACKETS && laneUsage[key] != AudioUsage.NAVIGATION) {
+            val current = musicLane
+            val musicSilent = if (current != null) now - (laneLastAt[current] ?: now) else Long.MAX_VALUE
+            val sameOrFresh = gap < MUSIC_SWITCH_SILENCE_MILLIS ||
+                musicSilent <= MUSIC_SWITCH_SILENCE_MILLIS ||
+                current == key
+            if (!sameOrFresh) {
+                musicLane = key
+                Log.i(TAG, "[$attemptId] ${labelOf(key)} 连放 $run 包，切换音乐 lane（原 ${current?.let(::labelOf) ?: "无"} 静音 $musicSilent ms）")
+            }
+        }
+    }
+
+    /**
+     * route 报 MEDIA 的 lane 此刻应该按什么用途放。
+     *
+     * 1. 被 [navDemoted] 标记过 → MEDIA（连续导航太久，认定是长音）。
+     * 2. 已经是音乐 lane → MEDIA。
+     * 3. 已知是 NAVIGATION：连放超过 [NAV_DEMOTE_PACKETS] 或音乐静了很久且放够 [MUSIC_RUN_PACKETS] → 降级；
+     *    否则继续按导航。
+     * 4. 未知或 MEDIA：没有音乐 lane → MEDIA；音乐还在放或导航焦点窗口内 → NAVIGATION；否则 MEDIA。
+     */
+    private fun roleFor(key: LaneKey, run: Int, now: Long): AudioUsage = synchronized(lock) {
+        if (key in navDemoted || key == musicLane) return AudioUsage.MEDIA
+        return when (laneUsage[key]) {
+            AudioUsage.NAVIGATION -> {
+                val musicSilent = musicLane?.let { now - (laneLastAt[it] ?: now) } ?: Long.MAX_VALUE
+                val mismatch = musicSilent > MUSIC_SWITCH_SILENCE_MILLIS && run >= MUSIC_RUN_PACKETS
+                if (run >= NAV_DEMOTE_PACKETS || mismatch) {
+                    if (navDemoted.add(key)) {
+                        Log.i(TAG, "[$attemptId] ${labelOf(key)}已连续 $run 包，认定不是播报，本次音源内不再按导航放")
+                    }
+                    AudioUsage.MEDIA
+                } else {
+                    AudioUsage.NAVIGATION
+                }
+            }
+            else -> {
+                val music = musicLane ?: return AudioUsage.MEDIA
+                val musicAt = laneLastAt[music] ?: return AudioUsage.MEDIA
+                if (now - musicAt > CONCURRENT_MILLIS && now > navUntil) AudioUsage.MEDIA else AudioUsage.NAVIGATION
+            }
+        }
+    }
+
+    /** 手机请求导航/助手焦点时打开一个短暂窗口：期间 MEDIA lane 优先按导航放。 */
+    private fun noteNavFocus() = synchronized(lock) {
+        navUntil = SystemClock.elapsedRealtime() + NAV_WINDOW_MILLIS
+        navDemoted.clear()
+    }
+
+    /** 手机放弃焦点、导航走完时关闭导航优先窗口。 */
+    private fun clearNavFocus() = synchronized(lock) { navUntil = 0L }
+
+    private fun labelOf(key: LaneKey): String = "第 ${key.lane + 1} 路"
+
+    /**
+     * 分流焦点消息晚于首个音频包时，第 [AudioBus.SPLIT] 路可能已经按媒体建好了播放器。
+     * 第一次收到分流用途的焦点消息时把它关掉一次，后续音频包会按导航/语音重建。
+     */
+    private fun rerouteSplitOnce(usage: AudioUsage) {
+        if (splitRerouted || usage == AudioUsage.MEDIA) return
+        val stale = ArrayList<Stream>()
+        synchronized(lock) {
+            if (closed || splitRerouted) return
+            for (key in streams.keys.toList()) {
+                if (AudioBus.ofLane(key.lane) != AudioBus.SPLIT) continue
+                val stream = streams[key] ?: continue
+                if (stream.usage != AudioUsage.MEDIA) continue
+                streams.remove(key)
+                stale += stream
+            }
+            if (stale.isNotEmpty()) {
+                splitRerouted = true
+                Log.i(
+                    TAG,
+                    "[$attemptId] 分流焦点消息晚于首个音频包：已把第 ${AudioBus.SPLIT} 路的媒体流重建成${usage.label}流",
+                )
+            }
+        }
+        for (stream in stale) stream.finish()
+    }
+
+    /**
      * 这一路的播放器：没有就建（格式取自数据会话，编码按载荷判断）。放不了的数据会话返回 null。
      * 编码变了的旧播放器从表里拿掉、放进 [stale]（持有 [lock] 时不关它）。
      */
@@ -391,20 +683,43 @@ internal class AudioOutput(
         val info = packet.stream
         // 一路声音一个播放器，路号就够（同一路里 SSRC 会变）。route 不参与查找，原因见 StreamKey。
         val laneKey = StreamKey(info.dataSessionId, packet.lane)
+        val now = SystemClock.elapsedRealtime()
+        val existingStream = streams[laneKey]
+
+        // multiBus 关时，MEDIA 包要靠 lane 时序判定是音乐还是导航。
+        // 已经是通话/铃声的流不参与，交给 LaneRouteStickiness 保持，避免微信语音的 0/2 抖动被我们拆开。
+        val heuristic = !prefs.multiBus && packet.route == AudioRoute.MEDIA &&
+            (existingStream == null ||
+                existingStream.key.route == AudioRoute.MEDIA ||
+                existingStream.key.route == AudioRoute.NAVIGATION)
+        val judged = if (heuristic) {
+            val key = LaneKey(info.dataSessionId, packet.lane)
+            val usage = laneUsage[key] ?: run {
+                roleFor(key, laneRun[key] ?: 0, now).also { laneUsage[key] = it }
+            }
+            if (usage == AudioUsage.NAVIGATION) AudioRoute.NAVIGATION else AudioRoute.MEDIA
+        } else {
+            packet.route
+        }
+
         streams[laneKey]?.let { existing ->
             val sameEncoding = existing.player.format.encoding == encodingOf(packet.codec)
             // 微信语音这类 VoIP 会在一句话中间来回切「2 通话」和「0 不带」，规则见 LaneRouteStickiness。
-            val route = LaneRouteStickiness.route(
-                currentRoute = existing.key.route,
-                packetRoute = packet.route,
-                usage = packet.usage,
-                ageMillis = SystemClock.elapsedRealtime() - existing.bornAt,
-            )
+            // 我们自己的 lane 判定已经在上面做过平滑，命中时直接采用，不让 usage==0 把它粘回旧声道。
+            val route = if (heuristic) {
+                judged
+            } else {
+                LaneRouteStickiness.route(
+                    currentRoute = existing.key.route,
+                    packetRoute = judged,
+                    usage = packet.usage,
+                    ageMillis = now - existing.bornAt,
+                )
+            }
             if (sameEncoding && route == existing.key.route) return existing
             streams.remove(laneKey)
             stale += existing
         }
-        if (info.dataSessionId in unsupportedSessions) return null
         val encoding = encodingOf(packet.codec)
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
@@ -414,13 +729,17 @@ internal class AudioOutput(
         } catch (e: IllegalArgumentException) {
             return unsupported(info, e.message ?: "格式不支持")
         }
-        val usage = usageOf(packet.route)
-        val stream = Stream(laneKey.copy(route = packet.route), usage)
+        val usage = usageOf(judged)
+        val stream = Stream(laneKey.copy(route = judged), usage)
         // 播视频时音乐用专门的中等厚度参数（[videoTuning]）：默认那套太薄会欠载抢拍，
         // 纯音乐那套太厚又差一秒。纯听音乐时照旧，无线再多垫一点。
         val videoThin = videoActive && usage == AudioUsage.MEDIA
+        val control = info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
         val cushioned = wireless && !videoThin && (usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION)
         val chosen = when {
+            control && usage == AudioUsage.NAVIGATION -> navigationTuning
+            control && videoThin -> videoTuning
+            control -> continuousTuning
             videoThin -> videoTuning
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS)
             else -> tuning
@@ -436,9 +755,16 @@ internal class AudioOutput(
         return stream
     }
 
+    /**
+     * 这一包放不了（格式不认识）。**只跳过这一包，不把整个数据会话拉黑**：
+     * 以前会把会话记进黑名单，之后所有包都静默丢掉——通话、语音助手把采样参数换过一次之后，
+     * 音乐就再也放不出来，只能退出重连。现在每种格式只报一次，后面的包参数变回支持的就重建播放器。
+     */
     private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
-        unsupportedSessions += stream.dataSessionId
-        Log.w(TAG, "[$attemptId] 放不了这次的声音：$why")
+        val key = "${stream.dataSessionId}/${stream.sampleRate}/${stream.channels}/${stream.bitsPerSample}/${stream.codec}"
+        if (unsupportedLogged.add(key)) {
+            Log.w(TAG, "[$attemptId] 这一路声音放不了：$why；跳过这一包，参数变回支持的会自己恢复")
+        }
         return null
     }
 
@@ -446,6 +772,12 @@ internal class AudioOutput(
         val stopped = synchronized(lock) {
             val gone = streams.values.filter { it.key.dataSessionId == dataSessionId }
             for (stream in gone) streams.remove(stream.key)
+            // 这条数据会话结束时清理 lane 跟踪状态，免得会话没了还保留旧 lane 判断。
+            for (map in arrayOf(laneLastAt, laneRun, laneUsage)) {
+                map.keys.removeAll { it.session == dataSessionId }
+            }
+            navDemoted.removeAll { it.session == dataSessionId }
+            if (musicLane?.session == dataSessionId) musicLane = null
             gone
         }
         for (stream in stopped) {
@@ -466,6 +798,27 @@ internal class AudioOutput(
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L
+
+        /** 焦点丢失后先不立刻静音，留这么久；宽限内焦点回来就完全不动音量。 */
+        private const val FOCUS_GRACE_MILLIS = 300L
+
+        /** lane 连续包间隔小于这个毫秒数算同一 burst，累加 run；否则 run 重置为 1。 */
+        private const val BURST_GAP_MILLIS = 400L
+
+        /** 非音乐 lane 连放达到这个包数、且音乐 lane 静音够久，就切换 musicLane 过去。 */
+        private const val MUSIC_RUN_PACKETS = 600
+
+        /** musicLane 静音超过这个毫秒数才允许被新 lane 接管。 */
+        private const val MUSIC_SWITCH_SILENCE_MILLIS = 5_000L
+
+        /** 导航 lane 连放达到这个包数就从导航降级为媒体。 */
+        private const val NAV_DEMOTE_PACKETS = 3_000
+
+        /** 手机请求导航焦点时开的导航优先时间窗。 */
+        private const val NAV_WINDOW_MILLIS = 2_500L
+
+        /** 音乐 lane 最近活跃后，新 lane 这么久内都按并发处理。 */
+        private const val CONCURRENT_MILLIS = 600L
 
         fun encodingOf(codec: AudioCodec): AudioPlayer.Encoding =
             if (codec == AudioCodec.PCM) AudioPlayer.Encoding.PCM_16 else AudioPlayer.Encoding.AAC

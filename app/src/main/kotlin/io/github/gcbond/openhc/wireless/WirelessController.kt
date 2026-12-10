@@ -591,6 +591,12 @@ class WirelessController(
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
         (reconnect ?: dial)?.let { triggers.commitDial(it.address, SystemClock.elapsedRealtime()) }
         inputTarget = current
+        // 车机自带热点 + 自动打开：提前异步开热点，让热点打开和蓝牙连接并行，等手机认证通过、CarHotspot.start() 里
+        // open() 被调起时热点大概率已经开好了，立即返回 ALREADY_ON（之前是阻塞等 14s，串行）。
+        if (carHotspotAutoOpen) {
+            carHotspotAuto?.warmUp(current.id)
+            Log.i(TAG, "第 ${current.id} 次无线连接：提前异步打开车机自带热点")
+        }
         Log.i(
             TAG,
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
@@ -1344,6 +1350,12 @@ class WirelessController(
         decoder?.close()
         // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
         current.executor.closeAll()
+        // 3.5 兜底：如果 warmUp 提前开了热点但 CarHotspot.stop() 没被触发（连接在认证前就失败、executor 里从没 start 过热点），
+        // 热点没人关——这里兜底调 close(id)。已正常关过的（owner 已被 CarHotspot.stop → switch.close 清为 null）
+        // 会被 CarHotspotAuto.close() 内部的 `if (owner != id) return` 守卫跳过，不重复关。
+        if (current.carHotspotAutoOpen) {
+            carHotspotAuto?.close(current.id)
+        }
         maybeFinish(current)
     }
 

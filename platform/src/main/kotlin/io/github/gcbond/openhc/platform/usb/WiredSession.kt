@@ -137,6 +137,9 @@ class WiredSession(
         // 先确认 VPN 授权再发 carInfo：手机每次插入只响应一次 carInfo，不能在建不了 TUN 的情况下把它用掉。
         // 用户态协议栈模式不需要 VPN，跳过这一步（这正是它存在的理由）。
         if (config.networkMode == WiredSessionConfig.NetworkMode.VPN_TUN) {
+            // 车机厂商的内核丢包模块会拦掉 tun0 上的包（无线走 wlan0 不受影响）。后台卸掉，不耽误接下来等手机。
+            // 用户态协议栈不经过 tun0，不需要也不应该碰这个模块。
+            VendorFirewall.detachOnceAsync()
             when (val consent = VpnConsent.check(app)) {
                 VpnConsent.Status.Granted -> Unit
                 is VpnConsent.Status.NeedsUserConsent -> return end(WiredEndReason.VPN_CONSENT_REQUIRED)

@@ -92,7 +92,7 @@ class AudioFocusPolicyTest {
     }
 
     @Test
-    fun permanentLossStopsUntilThePhoneAsksAgain() {
+    fun permanentLossRecoversByItself() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(media, 0), 0)
         policy.soundStarted(media, 0)
@@ -101,12 +101,41 @@ class AudioFocusPolicyTest {
             policy.focusChanged(media, Change.LOSS, 100),
         )
         assertEquals(emptyList(), policy.focusChanged(media, Change.GAIN, 200), "已经放掉的申请，过时的回调不理会")
-        assertEquals(emptyList(), policy.onTick(60_000), "一直静音，不自己抢回来")
-        assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.phoneRequested(media, 70_000))
+        // 对方放掉焦点后系统不会主动还，手机又被我们叫停了：看门狗到点自己重新申请，不用退出重连。
+        assertEquals(1_100L, policy.nextDeadlineMillis)
+        assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.onTick(1_100))
         assertEquals(
             listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
-            policy.requestResult(media, Result.GRANTED, 70_000),
+            policy.requestResult(media, Result.GRANTED, 1_100),
         )
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun permanentLossRetriesWithBackoffThenStops() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 0)
+        policy.focusChanged(media, Change.LOSS, 100)
+        var now = 100L
+        for (delay in AudioFocusPolicy.MEDIA_RECOVERY_DELAYS) {
+            now += delay
+            assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.onTick(now), "按退避重新申请")
+            policy.requestResult(media, Result.FAILED, now)
+        }
+        assertNull(policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.onTick(now + 300_000), "试完就停手，不和一直占着的反复抢")
+    }
+
+    @Test
+    fun permanentLossIsNotRecoveredWhenThePhoneGaveUpMedia() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 0)
+        policy.focusChanged(media, Change.LOSS, 100)
+        policy.phoneAbandoned(media, 200)
+        assertEquals(emptyList(), policy.onTick(1_200), "手机自己不要媒体了，不抢回来")
+        assertNull(policy.nextDeadlineMillis)
     }
 
     @Test

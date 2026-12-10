@@ -18,7 +18,14 @@ import java.util.EnumMap
  *   压低交给系统做）；更低的版本用老接口按流类型申请，压低由我们自己做。
  * - [close] 放掉全部焦点、停线程；之后的调用都不再生效。
  */
-class AudioFocusController(context: Context, private val listener: Listener) : Closeable {
+class AudioFocusController(
+    context: Context,
+    private val listener: Listener,
+    /** 导航 TTS 声道是否自己申请焦点；关掉就完全交给车机 HAL 混音。 */
+    navigationRequestsFocus: Boolean = true,
+    /** 我们自己压低音乐时的音量比例；默认 0.333（CarLife DualNormal 1/3）。 */
+    duckRatio: Float = 0.333f,
+) : Closeable {
 
     interface Listener {
         /** 这个用途的播放器该用的音量（0～1）。 */
@@ -40,7 +47,11 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val thread = HandlerThread("OpenHC-AudioFocus").also { it.start() }
     private val handler = Handler(thread.looper)
-    private val policy = AudioFocusPolicy(systemDucks = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+    private val policy = AudioFocusPolicy(
+        systemDucks = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
+        navigationRequestsFocus = navigationRequestsFocus,
+        duckRatio = duckRatio,
+    )
 
     // 以下只在自己的线程上访问。
     private val listeners = EnumMap<AudioUsage, AudioManager.OnAudioFocusChangeListener>(AudioUsage::class.java)
@@ -120,7 +131,7 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                 }
                 is AudioFocusPolicy.Command.Volume -> {
                     listener.onLog("音频焦点：$command")
-                    listener.onVolume(command.usage, command.level.volume)
+                    listener.onVolume(command.usage, command.volume)
                 }
                 is AudioFocusPolicy.Command.NotifyPhone -> {
                     listener.onLog("音频焦点：$command")

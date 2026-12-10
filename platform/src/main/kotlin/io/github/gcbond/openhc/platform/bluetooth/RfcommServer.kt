@@ -150,8 +150,7 @@ class RfcommServer(
             while (true) {
                 val item = writes.take()
                 if (item === CLOSE) break
-                output.write(item as ByteArray)
-                output.flush()
+                BtRaw.write(client, output, item as ByteArray)
                 lastWriteAt = SystemClock.elapsedRealtime()
             }
             // 关闭前刚写过：稍等一下，免得最后一帧还在系统缓冲里就随连接一起被丢掉。

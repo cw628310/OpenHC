@@ -76,6 +76,15 @@ class CarHotspotAuto(
         return AdbSwitchResult.FAILED
     }
 
+    /**
+     * 提前异步开热点（不阻塞）。在无线连接一开始就调用，让热点打开和蓝牙连接并行进行，
+     * 等到手机认证通过、CarHotspot.start() 里 open() 被调起时，热点大概率已经开好了，立即返回 ALREADY_ON。
+     * 多次调用同一个 id 安全（worker 串行、openNow 内部幂等）。
+     */
+    fun warmUp(id: Int) = worker.execute {
+        openNow(id)
+    }
+
     /** 第 [id] 次连接结束（不管打开过没有都可以调）：这次打开的就关掉。 */
     fun close(id: Int) = worker.execute {
         if (owner != id) return@execute

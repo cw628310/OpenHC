@@ -35,7 +35,19 @@ package io.github.gcbond.openhc.platform.media
  *
  * 不是线程安全的：调用方在同一个线程上串行调用。时间是单调时钟毫秒。
  */
-class AudioFocusPolicy(private val systemDucks: Boolean) {
+class AudioFocusPolicy(
+    private val systemDucks: Boolean,
+    /**
+     * 导航播报那一路是否自己申请音频焦点。关掉后导航 TTS 走独立声道，完全交给车机 HAL / AudioPolicy 混音，
+     * 不向系统申请焦点，也不会因为导航去放弃焦点。
+     */
+    private val navigationRequestsFocus: Boolean = true,
+    /**
+     * 我们自己压低音乐时的音量比例。CarLife DualNormal 用 1/3（ratio = 3），默认 0.333。
+     * 只有 [systemDucks] 为 false 才用到。
+     */
+    private val duckRatio: Float = 0.333f,
+) {
 
     /** 申请哪种焦点；[strength] 越大越强（长期 > 短暂 > 短暂并压低别人）。 */
     enum class Gain(val label: String, val strength: Int) {
@@ -58,10 +70,18 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     /** 我们这一路的音量档。 */
-    enum class Level(val volume: Float, val label: String) {
-        NORMAL(1f, "正常"),
-        DUCKED(0.3f, "压低"),
-        MUTED(0f, "静音"),
+    enum class Level(val label: String) {
+        NORMAL("正常"),
+        DUCKED("压低"),
+        MUTED("静音"),
+        ;
+
+        /** 正常音量；压低时用调用方给的比例。 */
+        fun volume(duckRatio: Float): Float = when (this) {
+            NORMAL -> 1f
+            DUCKED -> duckRatio
+            MUTED -> 0f
+        }
     }
 
     /** 要告诉手机的焦点变化（与车机发给手机的那几种一一对应）。 */
@@ -94,8 +114,8 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             override fun toString() = "放弃${usage.label}焦点"
         }
 
-        data class Volume(val usage: AudioUsage, val level: Level) : Command() {
-            override fun toString() = "${usage.label}音量：${level.label}"
+        data class Volume(val usage: AudioUsage, val level: Level, val volume: Float = level.volume(0.333f)) : Command() {
+            override fun toString() = "${usage.label}音量：${level.label}（${"%.0f%%".format(volume * 100)}）"
         }
 
         data class NotifyPhone(val change: PhoneChange) : Command() {
@@ -171,6 +191,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
      * 听起来就是「助手说话声音很小」（实测鸿蒙 NEXT 和 4.2 都不分流）。
      */
     private var assistantSeparate = false
+
+    /** 下一次「媒体焦点自动恢复」的时间；null 表示没排上（媒体拿着焦点、或这次丢失已经放弃恢复）。 */
+    private var mediaRecoveryAt: Long? = null
+
+    /** 这一次丢失里已经自动重申请的次数；媒体拿回焦点时清零。 */
+    private var mediaRecoveryAttempts = 0
 
     // ---------------- 输入 ----------------
 
@@ -251,17 +277,26 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         when (result) {
             Result.GRANTED -> {
                 setLevel(slot, Level.NORMAL, out)
-                if (usage == AudioUsage.MEDIA) tellPhoneGained(out)
+                if (usage == AudioUsage.MEDIA) {
+                    clearMediaRecovery()
+                    tellPhoneGained(out)
+                }
             }
             Result.DELAYED -> {
                 slot.state = State.DELAYED
                 setLevel(slot, Level.MUTED, out)
-                if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                if (usage == AudioUsage.MEDIA) {
+                    noteMediaLost(nowMillis)
+                    tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                }
             }
             Result.FAILED -> {
                 slot.state = State.LOST
                 setLevel(slot, Level.MUTED, out)
-                if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                if (usage == AudioUsage.MEDIA) {
+                    noteMediaLost(nowMillis)
+                    tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                }
                 expectSelfChanges(slot, slot.gain, -1)
             }
         }
@@ -280,19 +315,28 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 slot.state = State.HELD
                 slot.clearSelf()
                 setLevel(slot, Level.NORMAL, out)
-                if (media) tellPhoneGained(out)
+                if (media) {
+                    clearMediaRecovery()
+                    tellPhoneGained(out)
+                }
             }
             Change.LOSS -> {
                 slot.state = State.LOST
                 slot.clearSelf()
                 setLevel(slot, Level.MUTED, out)
-                out += Command.Abandon(usage)
-                if (media) tellPhone(PhoneChange.LOST, out)
+                if (!slot.shouldSkipAbandon()) out += Command.Abandon(usage)
+                if (media) {
+                    noteMediaLost(nowMillis)
+                    tellPhone(PhoneChange.LOST, out)
+                }
             }
             Change.LOSS_TRANSIENT -> {
                 slot.state = State.LOST_TRANSIENT
                 setLevel(slot, Level.MUTED, out)
-                if (media) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                if (media) {
+                    noteMediaLost(nowMillis)
+                    tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                }
             }
             Change.LOSS_TRANSIENT_CAN_DUCK -> {
                 slot.state = State.DUCKED
@@ -342,16 +386,34 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         return out
     }
 
-    /** 推进定时（放弃焦点的等待）。最晚在 [nextDeadlineMillis] 时调用。 */
+    /** 推进定时（放弃焦点的等待、媒体焦点的自动恢复）。最晚在 [nextDeadlineMillis] 时调用。 */
     fun onTick(nowMillis: Long): List<Command> {
-        val out = ArrayList<Command>(1)
+        val out = ArrayList<Command>(2)
+        val recoveryAt = mediaRecoveryAt
+        if (recoveryAt != null && nowMillis >= recoveryAt) {
+            val slot = slot(AudioUsage.MEDIA)
+            val lost = slot.state == State.LOST || slot.state == State.LOST_TRANSIENT || slot.state == State.DELAYED
+            // 手机自己放弃媒体（不听歌了）就不抢回来；只有它还想要、或者是被我们叫停的才恢复。
+            val phoneDone = !slot.phoneWants && slot.phoneAbandonedAt != null
+            if (lost && !phoneDone) {
+                mediaRecoveryAttempts++
+                request(slot, gainOf(AudioUsage.MEDIA), nowMillis, out)
+                mediaRecoveryAt = if (mediaRecoveryAttempts < MEDIA_RECOVERY_DELAYS.size) {
+                    nowMillis + MEDIA_RECOVERY_DELAYS[mediaRecoveryAttempts]
+                } else {
+                    null
+                }
+            } else {
+                mediaRecoveryAt = null
+            }
+        }
         update(nowMillis, out)
         return out
     }
 
     /** 下一次需要 [onTick] 的时间；没有等着的为 null。 */
     val nextDeadlineMillis: Long?
-        get() = (slots.values.mapNotNull { releaseAt(it) } + listOfNotNull(assistantUntil)).minOrNull()
+        get() = (slots.values.mapNotNull { releaseAt(it) } + listOfNotNull(assistantUntil, mediaRecoveryAt)).minOrNull()
 
     /**
      * 一次数据会话被手机拆掉：除了通话中钉住的通话焦点，其余放掉、音量恢复，不告诉手机。之后又回到「手机还没发过焦点消息」：
@@ -373,7 +435,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             slot.sounding = 0
             slot.soundStoppedAt = null
             if (slot.pinned && keepCall) continue
-            if (slot.state.active) out += Command.Abandon(slot.usage)
+            if (slot.state.active && !slot.shouldSkipAbandon()) out += Command.Abandon(slot.usage)
             slot.state = State.IDLE
             slot.gain = null
             slot.pinned = false
@@ -382,6 +444,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             setLevel(slot, Level.NORMAL, out)
         }
         applyAll(out)
+        clearMediaRecovery()
         phoneToldLoss = false
         phoneEverSent = false
         for (slot in slots.values) if (!slot.state.active) slot.clearSelf()
@@ -392,6 +455,25 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     private fun slot(usage: AudioUsage): Slot = slots.getValue(usage)
 
+    /**
+     * 媒体丢了焦点（长期、暂时、或申请没马上给）：排一次自动恢复。
+     *
+     * 为什么必须有：长期失去时我们已经 `Abandon`，对方放掉焦点后系统不会主动还回来；而 `soundStarted` 对媒体有
+     * 「手机发过焦点消息就不再主动申请」的门槛，手机又被我们叫停了、不再出声，于是两边互等，音乐一直无声，
+     * 只能退出重连。这里到点重新申请一次，拿到后走 `GRANTED → 告诉手机接着放`，不用重连。
+     * 已经在排就不动，免得把退避重置成一直很快。
+     */
+    private fun noteMediaLost(nowMillis: Long) {
+        if (mediaRecoveryAt == null && mediaRecoveryAttempts == 0) {
+            mediaRecoveryAt = nowMillis + MEDIA_RECOVERY_DELAYS[0]
+        }
+    }
+
+    private fun clearMediaRecovery() {
+        mediaRecoveryAt = null
+        mediaRecoveryAttempts = 0
+    }
+
     private fun request(slot: Slot, gain: Gain, nowMillis: Long, out: MutableList<Command>) {
         expectSelfChanges(slot, gain, +1)
         slot.state = State.HELD
@@ -399,8 +481,15 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         slot.requestedAt = nowMillis
         // 之前（例如手机「全部放弃」时这一路还空着）留下的放弃时间不算这次申请的。
         slot.phoneAbandonedAt = null
+        if (slot.shouldSkipFocusRequest()) return
         out += Command.Request(slot.usage, gain)
     }
+
+    /** 这个用途实际有没有向系统申请过焦点。关掉导航焦点时导航从不申请，也就从不放弃。 */
+    private fun Slot.shouldSkipFocusRequest(): Boolean =
+        usage == AudioUsage.NAVIGATION && !navigationRequestsFocus
+
+    private fun Slot.shouldSkipAbandon(): Boolean = shouldSkipFocusRequest()
 
     /** 到点就放掉；语音助手过期就当空闲。 */
     private fun update(nowMillis: Long, out: MutableList<Command>) {
@@ -414,7 +503,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         for (slot in slots.values) {
             val at = releaseAt(slot) ?: continue
             if (nowMillis < at) continue
-            out += Command.Abandon(slot.usage)
+            if (!slot.shouldSkipAbandon()) out += Command.Abandon(slot.usage)
             slot.state = State.IDLE
             slot.gain = null
             slot.phoneAbandonedAt = null
@@ -482,7 +571,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         }
         if (slot.applied == level) return
         slot.applied = level
-        out += Command.Volume(slot.usage, level)
+        out += Command.Volume(slot.usage, level, level.volume(duckRatio))
     }
 
     private fun applyAll(out: MutableList<Command>) {
@@ -518,6 +607,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
         /** 手机报语音助手在用之后，最长这么久没报空闲就当空闲（免得一条消息丢了媒体一直压着）。 */
         const val ASSISTANT_STATE_MAX_MILLIS = 30_000L
+
+        /**
+         * 媒体焦点丢失后自动重申请的退避间隔（相对上一次尝试）。共 4 次，约 44 秒内试完：
+         * 覆盖「别的应用抢一下就放」的常见情况；次数用光就停手，不和一直占着的（比如车机收音机）反复抢。
+         */
+        val MEDIA_RECOVERY_DELAYS = longArrayOf(1_000L, 3_000L, 10_000L, 30_000L)
 
         fun gainOf(usage: AudioUsage): Gain = when (usage) {
             AudioUsage.MEDIA -> Gain.GAIN

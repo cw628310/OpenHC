@@ -246,8 +246,7 @@ class RfcommClient(
             while (true) {
                 val item = writes.take()
                 if (item === CLOSE) break
-                output.write(item as ByteArray)
-                output.flush()
+                BtRaw.write(client, output, item as ByteArray)
                 lastWriteAt = SystemClock.elapsedRealtime()
             }
             val sinceWrite = SystemClock.elapsedRealtime() - lastWriteAt

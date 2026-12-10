@@ -10,15 +10,17 @@ import kotlin.test.assertTrue
 class AudioStreamChoiceTest {
 
     @Test
-    fun onlyOneToTwentyAreStreamNumbersEverythingElseIsAuto() {
+    fun onlyOneToFortyAreStreamNumbersEverythingElseIsAuto() {
         assertEquals(AudioStreamChoice.AUTO, AudioStreamChoice.normalize(0))
         assertEquals(1, AudioStreamChoice.normalize(1))
         assertEquals(14, AudioStreamChoice.normalize(14))
-        assertEquals(20, AudioStreamChoice.normalize(20))
-        assertEquals(AudioStreamChoice.AUTO, AudioStreamChoice.normalize(21), "超出范围按自动")
+        assertEquals(34, AudioStreamChoice.normalize(34), "厂商 0x22 声道")
+        assertEquals(40, AudioStreamChoice.normalize(40))
+        assertEquals(AudioStreamChoice.AUTO, AudioStreamChoice.normalize(41), "超出范围按自动")
         assertEquals(AudioStreamChoice.AUTO, AudioStreamChoice.normalize(-1), "负数按自动")
         assertEquals("自动", AudioStreamChoice.label(AudioStreamChoice.AUTO))
         assertEquals("14 号", AudioStreamChoice.label(14))
+        assertTrue("34 号" in AudioStreamChoice.label(34))
     }
 
     @Test
@@ -40,7 +42,7 @@ class AudioStreamChoiceTest {
 
     @Test
     fun tuningRejectsStreamNumbersOutOfRange() {
-        assertFailsWith<IllegalArgumentException> { AudioTuning(mediaStream = 21) }
+        assertFailsWith<IllegalArgumentException> { AudioTuning(mediaStream = 41) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(navigationStream = -1) }
     }
 

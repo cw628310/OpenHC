@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import io.github.gcbond.openhc.core.common.adb.AdbAuth
 import io.github.gcbond.openhc.core.common.adb.AdbClient
+import io.github.gcbond.openhc.platform.log.Log as OhcLog
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
@@ -102,7 +103,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             AdbSwitchResult.FAILED
         }
 
-    private companion object {
+    internal companion object {
         const val LOCALHOST = "127.0.0.1"
         const val PORT = 5555
         const val CONNECT_TIMEOUT_MS = 2_000
@@ -139,6 +140,89 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             public.writeBytes(pair.public.encoded)
             Log.i("OpenHC-Adb", "生成了本应用的 ADB 钥匙")
             pair
+        }
+    }
+}
+
+/**
+ * 以车机本机网络 ADB 的 shell 身份跑一条命令；没开 ADB、没授权或出错返回 null。
+ * 只给后台已经授权的场景用，不会弹授权框。
+ */
+internal fun runLocalAdbShell(context: Context, command: String): String? {
+    val app = context.applicationContext
+    val keys = try {
+        LocalAdbRunner.loadKeys(app)
+    } catch (e: Exception) {
+        Log.w("OpenHC-Adb", "ADB 钥匙读不了：${e.javaClass.simpleName}")
+        return null
+    }
+    val socket = Socket()
+    return try {
+        socket.connect(InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT), 2_000)
+        socket.tcpNoDelay = true
+        socket.soTimeout = 8_000
+        val client = AdbClient(BufferedInputStream(socket.getInputStream()), socket.getOutputStream(), keys, "OpenHC")
+        if (client.connect(mayAsk = false) != AdbClient.Access.READY) return null
+        socket.soTimeout = 20_000
+        client.shell(command)
+    } catch (e: Exception) {
+        Log.w("OpenHC-Adb", "本机 ADB 命令失败：${e.javaClass.simpleName}")
+        null
+    } finally {
+        try {
+            socket.close()
+        } catch (_: IOException) {
+        }
+    }
+}
+
+/**
+ * 开一条本机网络 ADB 连接，认证通过后让 [block] 在同一条连接上连续跑多条 shell 命令。
+ *
+ * 为什么不复用 [runLocalAdbShell]（每次新建连接）：有的旧车机 adbd 第二条连接会立刻被拒（表现为第一条
+ * `id` 成功、紧接着 push 返回 null），所以 hostapd 修复这类要连续跑好几条命令的场景必须复用一条连接。
+ * 连接失败 / 未授权 / 出错返回 null，[block] 的返回值原样带回；[block] 里抛异常也会被接住记日志并返回 null。
+ * 只给后台已经授权的场景用，不会弹授权框。
+ */
+internal inline fun <T> runLocalAdbSession(context: Context, block: (AdbClient) -> T): T? {
+    val app = context.applicationContext
+    val keys = try {
+        LocalAdbRunner.loadKeys(app)
+    } catch (e: Exception) {
+        OhcLog.w("OpenHC-Adb", "ADB 钥匙读不了：${e.javaClass.simpleName}")
+        return null
+    }
+    val socket = Socket()
+    return try {
+        socket.connect(InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT), 2_000)
+        socket.tcpNoDelay = true
+        socket.soTimeout = 8_000
+        val client = AdbClient(BufferedInputStream(socket.getInputStream()), socket.getOutputStream(), keys, "OpenHC")
+        when (client.connect(mayAsk = false)) {
+            AdbClient.Access.READY -> {
+                socket.soTimeout = 30_000
+                block(client)
+            }
+            AdbClient.Access.NOT_APPROVED -> {
+                OhcLog.w("OpenHC-Adb", "本机 ADB 未授权（车机不认这把钥匙）")
+                null
+            }
+            AdbClient.Access.TLS_ONLY -> {
+                OhcLog.w("OpenHC-Adb", "本机 ADB 只接受加密无线调试，不支持")
+                null
+            }
+            AdbClient.Access.FAILED -> {
+                OhcLog.w("OpenHC-Adb", "本机 ADB 握手失败")
+                null
+            }
+        }
+    } catch (e: Exception) {
+        OhcLog.w("OpenHC-Adb", "本机 ADB 会话失败：${e.javaClass.simpleName}: ${e.message}")
+        null
+    } finally {
+        try {
+            socket.close()
+        } catch (_: IOException) {
         }
     }
 }

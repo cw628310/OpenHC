@@ -22,6 +22,35 @@ import io.github.gcbond.openhc.platform.media.AudioTuning
 class AudioPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    init {
+        migrateStreamsOnce()
+    }
+
+    /**
+     * 一次性把声道设置收敛到实测值（对齐 DuerOS / LINCOLN 车机的做法，避免声音在媒体/导航之间乱跳）。
+     *
+     * 历史设置里可能残留各种声道号，旧版本还默认「自动」；这里只做一次：
+     * 1. 先把媒体、导航都重置回「自动」，媒体因此走 `USAGE_MEDIA`，系统按标准映射到 3 号；
+     * 2. 再把导航钉到车机独立导航声道 11 号。
+     *
+     * 之后用户自己在设置页改过的值不会被覆盖（迁移键已置位）。
+     */
+    private fun migrateStreamsOnce() {
+        if (!prefs.getBoolean(KEY_STREAM_AUTO_MIGRATED, false)) {
+            prefs.edit {
+                putInt(KEY_MEDIA_STREAM, AudioStreamChoice.AUTO)
+                putInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.AUTO)
+                putBoolean(KEY_STREAM_AUTO_MIGRATED, true)
+            }
+        }
+        if (!prefs.getBoolean(KEY_NAV_STREAM_MIGRATED, false)) {
+            prefs.edit {
+                putInt(KEY_NAVIGATION_STREAM, CAR_NAVIGATION_STREAM)
+                putBoolean(KEY_NAV_STREAM_MIGRATED, true)
+            }
+        }
+    }
+
     /** 把手机的声音放到车机上（向手机声明扬声器）。默认开。 */
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
@@ -55,15 +84,33 @@ class AudioPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_LOW_LATENCY, true)
         set(value) = prefs.edit { putBoolean(KEY_LOW_LATENCY, value) }
 
-    /** 音乐（媒体那一路）放到车机的哪个声道：自动（默认）或 1～20 号，见 [AudioStreamChoice]。 */
+    /** 音乐（媒体那一路）放到车机的哪个声道：自动（默认）或 1～40 号，见 [AudioStreamChoice]。 */
     var mediaStream: Int
         get() = AudioStreamChoice.normalize(prefs.getInt(KEY_MEDIA_STREAM, AudioStreamChoice.AUTO))
         set(value) = prefs.edit { putInt(KEY_MEDIA_STREAM, AudioStreamChoice.normalize(value)) }
 
-    /** 导航播报那一路放到车机的哪个声道：自动（默认）或 1～20 号，见 [AudioStreamChoice]。 */
+    /** 导航播报那一路放到车机的哪个声道：自动（默认）或 1～40 号，见 [AudioStreamChoice]。 */
     var navigationStream: Int
         get() = AudioStreamChoice.normalize(prefs.getInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.AUTO))
         set(value) = prefs.edit { putInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.normalize(value)) }
+
+    /**
+     * 导航播报那一路是否自己向系统申请音频焦点。默认开。
+     *
+     * 关掉后导航 TTS 走独立声道，完全不申请焦点，靠车机 HAL / AudioPolicy 混音；
+     * 导航声道设成厂商独立号、音乐走 3 号时，这样可以避免来回申请焦点和重复压低。
+     */
+    var navigationRequestsFocus: Boolean
+        get() = prefs.getBoolean(KEY_NAV_FOCUS, true)
+        set(value) = prefs.edit { putBoolean(KEY_NAV_FOCUS, value) }
+
+    /**
+     * 导航 / 语音助手等短暂声音压低音乐到多少比例（0.05～1.0）。
+     * 默认 0.333（CarLife DualNormal 的 1/3）；只在系统不会自动压低的车上生效。
+     */
+    var duckRatio: Float
+        get() = prefs.getFloat(KEY_DUCK_RATIO, 0.333f).coerceIn(0.05f, 1f)
+        set(value) = prefs.edit { putFloat(KEY_DUCK_RATIO, value.coerceIn(0.05f, 1f)) }
 
     /** 车机麦克风交给手机（打电话、语音助手）。默认开；没有录音权限时照样不声明。 */
     var micEnabled: Boolean
@@ -150,6 +197,9 @@ class AudioPreferences(context: Context) {
         /** 记录的读改写在协议线程和界面线程上都会发生。 */
         private val LOCK = Any()
 
+        /** 车机独立导航声道的实测值（DuerOS / LINCOLN 车机为 11）。 */
+        private const val CAR_NAVIGATION_STREAM = 11
+
         private const val FILE = "openhc-audio"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_CODEC = "debug_codec"
@@ -161,6 +211,10 @@ class AudioPreferences(context: Context) {
         private const val KEY_LOW_LATENCY = "debug_low_latency"
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"
+        private const val KEY_STREAM_AUTO_MIGRATED = "stream_auto_migrated_v1"
+        private const val KEY_NAV_STREAM_MIGRATED = "nav_stream_11_migrated_v1"
+        private const val KEY_NAV_FOCUS = "navigation_requests_focus"
+        private const val KEY_DUCK_RATIO = "duck_ratio"
         private const val KEY_MIC_ENABLED = "mic_enabled"
         private const val KEY_MIC_PROFILE = "debug_mic_profile"
         private const val KEY_MIC_ASKED = "mic_permission_asked"

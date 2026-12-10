@@ -5,6 +5,7 @@ import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
 import io.github.gcbond.openhc.startup.BootStart
+import io.github.gcbond.openhc.startup.HotspotFix
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
 import io.github.gcbond.openhc.wireless.LePairingNames
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
@@ -56,6 +57,8 @@ class OpenHcApp : Application() {
         super.onCreate()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        // 安卓 8/9 车机的 hostapd 启动链坏了会导致热点打不开；后台检查一次，正常时只读。
+        HotspotFix.ensure(this)
         registerActivityLifecycleCallbacks(uiVisibility)
         // 有线开始时无线让出等回连，有线结束后无线再回到等待。
         connection.addHostListener {
