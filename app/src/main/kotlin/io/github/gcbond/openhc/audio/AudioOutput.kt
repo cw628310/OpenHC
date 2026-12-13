@@ -120,6 +120,15 @@ internal class AudioOutput(
     private val laneLastAt = HashMap<LaneKey, Long>()
     private val laneRun = HashMap<LaneKey, Int>()
     private val laneUsage = HashMap<LaneKey, AudioUsage>()
+
+    /**
+     * 这一路「按导航判」的判定到期时间（只用于 [laneUsage] 里靠导航优先窗口判成 NAVIGATION 的 lane）。
+     *
+     * 以前只写不删：手机请求过一次导航/助手焦点（窗口 2.5 秒），窗口内还在收包的那一路就被记成导航，
+     * 之后一直按导航放——导航声道（默认 11 号，厂商扩展声道）在不少车机上只有中置/单声道、音色也和媒体不同，
+     * 听感就是「声音突然只有一个喇叭响、音质也变了」，而且不重连不会自己回来。窗口过了重新判一次就能回媒体。
+     */
+    private val laneNavUntil = HashMap<LaneKey, Long>()
     private var musicLane: LaneKey? = null
     private val navDemoted = HashSet<LaneKey>()
     private var navUntil = 0L
@@ -583,6 +592,7 @@ internal class AudioOutput(
         // gap 够大 → lane 安静了很久，之前的用途判定作废。
         if (gap >= MUSIC_SWITCH_SILENCE_MILLIS) {
             val hadUsage = laneUsage.remove(key)
+            laneNavUntil.remove(key)
             navDemoted.remove(key)
             val current = musicLane
             val currentSilent = current?.let { now - (laneLastAt[it] ?: 0) } ?: Long.MAX_VALUE
@@ -703,8 +713,19 @@ internal class AudioOutput(
                 existingStream.key.route == AudioRoute.NAVIGATION)
         val judged = if (heuristic) {
             val key = LaneKey(info.dataSessionId, packet.lane)
-            val usage = laneUsage[key] ?: run {
-                roleFor(key, laneRun[key] ?: 0, now).also { laneUsage[key] = it }
+            val cached = laneUsage[key]
+            // 靠导航优先窗口判成导航的，窗口过了要重新判一次，否则音乐会被一直放在导航声道上
+            // （导航声道在不少车机上是单声道/不同音色，听感就是「只剩一个喇叭、音质变了」）。
+            val windowOver = cached == AudioUsage.NAVIGATION && key != musicLane &&
+                now > (laneNavUntil[key] ?: 0L)
+            val usage = if (cached == null || windowOver) {
+                roleFor(key, laneRun[key] ?: 0, now).also {
+                    laneUsage[key] = it
+                    if (it == AudioUsage.NAVIGATION) laneNavUntil[key] = navUntil else laneNavUntil.remove(key)
+                    if (windowOver) Log.i(TAG, "[$attemptId] ${labelOf(key)} 导航优先窗口已过，重新判定为${it.label}")
+                }
+            } else {
+                cached
             }
             if (usage == AudioUsage.NAVIGATION) AudioRoute.NAVIGATION else AudioRoute.MEDIA
         } else {
@@ -712,7 +733,14 @@ internal class AudioOutput(
         }
 
         streams[laneKey]?.let { existing ->
-            val sameEncoding = existing.player.format.encoding == encodingOf(packet.codec)
+            val encoding = encodingOf(packet.codec)
+            val sameEncoding = existing.player.format.encoding == encoding
+            // PCM 的帧长由声道数决定：声道变了还沿用旧播放器，字节会按错的帧长切开，
+            // 听感就是突然变调、只剩一个声道或者干脆变成噪声（控制连接的会话号固定是 control，
+            // 不同提示音换采样参数时最容易撞上）。AAC 的声道以解码器输出为准，不按声明比较。
+            val sameFormat = encoding != AudioPlayer.Encoding.PCM_16 ||
+                (existing.player.format.sampleRate == info.sampleRate &&
+                    existing.player.format.channels == info.channels)
             // 微信语音这类 VoIP 会在一句话中间来回切「2 通话」和「0 不带」，规则见 LaneRouteStickiness。
             // 我们自己的 lane 判定已经在上面做过平滑，命中时直接采用，不让 usage==0 把它粘回旧声道。
             val route = if (heuristic) {
@@ -725,7 +753,13 @@ internal class AudioOutput(
                     ageMillis = now - existing.bornAt,
                 )
             }
-            if (sameEncoding && route == existing.key.route) return existing
+            if (sameEncoding && sameFormat && route == existing.key.route) return existing
+            val why = when {
+                !sameFormat -> "声音参数变了（${existing.player.format} → ${info.sampleRate}Hz/${info.channels}声道/$encoding）"
+                !sameEncoding -> "编码变了（${existing.player.format.encoding} → $encoding）"
+                else -> "声道用途变了（${existing.key.route.label} → ${route.label}）"
+            }
+            Log.i(TAG, "[$attemptId] 第 ${packet.lane + 1} 路 重建播放器：$why")
             streams.remove(laneKey)
             stale += existing
         }
@@ -782,7 +816,7 @@ internal class AudioOutput(
             val gone = streams.values.filter { it.key.dataSessionId == dataSessionId }
             for (stream in gone) streams.remove(stream.key)
             // 这条数据会话结束时清理 lane 跟踪状态，免得会话没了还保留旧 lane 判断。
-            for (map in arrayOf(laneLastAt, laneRun, laneUsage)) {
+            for (map in arrayOf(laneLastAt, laneRun, laneUsage, laneNavUntil)) {
                 map.keys.removeAll { it.session == dataSessionId }
             }
             navDemoted.removeAll { it.session == dataSessionId }
