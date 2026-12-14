@@ -129,6 +129,15 @@ internal class AudioOutput(
      * 听感就是「声音突然只有一个喇叭响、音质也变了」，而且不重连不会自己回来。窗口过了重新判一次就能回媒体。
      */
     private val laneNavUntil = HashMap<LaneKey, Long>()
+
+    /**
+     * 被判成导航、却一直在持续出声的路（多声道分流开时 route 由手机 SSRC 决定，没有「放太久就降级」的兜底）。
+     *
+     * 实测福特 Sync+ 上，第 0 路被标成导航后 19 分钟送了 5 万包（明显是持续音而非导航短句），
+     * 它每出声一次就申请导航焦点压低真正的音乐，音乐被一路压到没声。这里对连续出声超过
+     * [NAV_CONTINUOUS_PACKETS] 的导航流降级为媒体：回到立体声媒体声道，也不再反复抢焦点。
+     */
+    private val navContinuousDemoted = HashSet<LaneKey>()
     private var musicLane: LaneKey? = null
     private val navDemoted = HashSet<LaneKey>()
     private var navUntil = 0L
@@ -354,6 +363,16 @@ internal class AudioOutput(
                 AudioCodec.AAC -> target.queueAac(packet.data, packet.offset, packet.length)
             }
             stream.packets++
+            // 多声道分流开时，一路被标成导航就没有降级兜底；导航是短句，连续出声超阈值说明是持续音
+            // 被误判，降级为媒体——回立体声媒体声道，也不再反复抢焦点压低真正的音乐（福特 Sync+ 19 点无声的真因）。
+            if (stream.usage == AudioUsage.NAVIGATION && stream.packets >= NAV_CONTINUOUS_PACKETS) {
+                val key = LaneKey(packet.stream.dataSessionId, packet.lane)
+                if (navContinuousDemoted.add(key)) {
+                    Log.i(TAG, "[$attemptId] ${stream.label()} 已连续出声 ${stream.packets} 包，判定不是导航短句，降级为媒体")
+                    streams.remove(stream.key)
+                    stale += stream
+                }
+            }
             if (stream.packets % STATS_EVERY == 0L) {
                 val underruns = target.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
                 val dup = if (supersededPackets > 0) "，控制连接重复丢 $supersededPackets 包" else ""
@@ -729,7 +748,14 @@ internal class AudioOutput(
             }
             if (usage == AudioUsage.NAVIGATION) AudioRoute.NAVIGATION else AudioRoute.MEDIA
         } else {
-            packet.route
+            // 多声道分流开时 route 来自手机 SSRC；但这路若已因「持续音被误判成导航」被降级，按媒体放。
+            if (packet.route == AudioRoute.NAVIGATION &&
+                LaneKey(info.dataSessionId, packet.lane) in navContinuousDemoted
+            ) {
+                AudioRoute.MEDIA
+            } else {
+                packet.route
+            }
         }
 
         streams[laneKey]?.let { existing ->
@@ -820,6 +846,7 @@ internal class AudioOutput(
                 map.keys.removeAll { it.session == dataSessionId }
             }
             navDemoted.removeAll { it.session == dataSessionId }
+            navContinuousDemoted.removeAll { it.session == dataSessionId }
             if (musicLane?.session == dataSessionId) musicLane = null
             gone
         }
@@ -856,6 +883,9 @@ internal class AudioOutput(
 
         /** 导航 lane 连放达到这个包数就从导航降级为媒体。 */
         private const val NAV_DEMOTE_PACKETS = 3_000
+
+        /** 多声道分流开时，被判导航的路连续出声这么多包（约 15 秒）就认定为持续音、降级为媒体。 */
+        private const val NAV_CONTINUOUS_PACKETS = 2_500L
 
         /** 手机请求导航焦点时开的导航优先时间窗。 */
         private const val NAV_WINDOW_MILLIS = 2_500L

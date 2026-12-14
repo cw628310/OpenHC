@@ -44,10 +44,18 @@ class AudioPreferences(context: Context) {
             }
         }
         if (!prefs.getBoolean(KEY_NAV_STREAM_MIGRATED, false)) {
-            prefs.edit {
-                putInt(KEY_NAVIGATION_STREAM, CAR_NAVIGATION_STREAM)
-                putBoolean(KEY_NAV_STREAM_MIGRATED, true)
+            // 不再默认把导航钉到 11 号：那是长安 / DuerOS / LINCOLN 车机的独立导航声道，
+            // 福特 Sync+ 等改装主板上 11 号只接了中置单声道，导航/提示音会被放成「只有一个喇叭、音质不对」。
+            // 默认保持自动（立体声），确实需要独立导航声道的车机由用户在设置里手动选。
+            prefs.edit { putBoolean(KEY_NAV_STREAM_MIGRATED, true) }
+        }
+        // 一次性把「之前被钉成 11 号」的机器重置回自动：这批福特 Sync+ 用户的单喇叭就是这么来的。
+        // 若你的车机确实是长安且 11 号声道正常，在设置页重新选回 11 即可，此迁移只跑一次。
+        if (!prefs.getBoolean(KEY_NAV_STREAM_AUTO_RESET, false)) {
+            if (prefs.getInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.AUTO) == CAR_NAVIGATION_STREAM) {
+                prefs.edit { putInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.AUTO) }
             }
+            prefs.edit { putBoolean(KEY_NAV_STREAM_AUTO_RESET, true) }
         }
     }
 
@@ -205,6 +213,7 @@ class AudioPreferences(context: Context) {
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"
         private const val KEY_STREAM_AUTO_MIGRATED = "stream_auto_migrated_v1"
         private const val KEY_NAV_STREAM_MIGRATED = "nav_stream_11_migrated_v1"
+        private const val KEY_NAV_STREAM_AUTO_RESET = "nav_stream_auto_reset_v423"
         private const val KEY_NAV_FOCUS = "navigation_requests_focus"
         private const val KEY_DUCK_RATIO = "duck_ratio"
         private const val KEY_MIC_ENABLED = "mic_enabled"
