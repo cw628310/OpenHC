@@ -59,6 +59,9 @@ internal class AudioOutput(
     private val prefs = AudioPreferences(app)
     private val tuning: AudioTuning = prefs.playbackTuning()
 
+    /** 左声道补偿倍数（设置里选的档位），补偿车机左声道功放偏小。 */
+    private val leftGain: Float = prefs.leftGainPercent / 100f
+
     /**
      * 播视频时的音乐参数：**中等厚度**，兼顾音画同步和不断音。
      *
@@ -813,13 +816,14 @@ internal class AudioOutput(
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS)
             else -> tuning
         }
-        stream.player = AudioPlayer(format, stream, chosen, usage)
+        stream.player = AudioPlayer(format, stream, chosen, usage, leftGain)
         volumes[usage]?.let { stream.player.setVolume(it) }
         streams[laneKey] = stream
         Log.i(
             TAG,
             "[$attemptId] 建播放器：${stream.label()}，$format，音轨用途 ${usage.label}" +
-                "（按载荷判断是 ${packet.codec.label}，声明的是 ${info.codec.label}）；${stream.player.tuning}",
+                "（按载荷判断是 ${packet.codec.label}，声明的是 ${info.codec.label}）；${stream.player.tuning}" +
+                (if (leftGain != 1f) "；左声道补偿 ${(leftGain * 100).toInt()}%" else ""),
         )
         return stream
     }

@@ -54,6 +54,7 @@ internal fun AudioSettingsSection() {
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
+    var leftGain by remember { mutableIntStateOf(prefs.leftGainPercent) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
     var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
@@ -80,6 +81,20 @@ internal fun AudioSettingsSection() {
         ) { index ->
             delay = delays[index]
             prefs.delayMillis = delays[index]
+        }
+        val leftGains = AudioPreferences.LEFT_GAIN_CHOICES
+        ChoiceRow(
+            title = stringResource(R.string.settings_audio_balance),
+            summary = stringResource(R.string.settings_audio_balance_summary),
+            options = leftGains.map {
+                if (it == 100) stringResource(R.string.settings_audio_balance_off)
+                else stringResource(R.string.settings_audio_balance_item, it)
+            },
+            selected = leftGains.indexOf(leftGain),
+            description = stringResource(R.string.settings_audio_balance_hint),
+        ) { index ->
+            leftGain = leftGains[index]
+            prefs.leftGainPercent = leftGains[index]
         }
         StreamRow(
             title = stringResource(R.string.settings_audio_navigation_stream),

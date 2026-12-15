@@ -103,6 +103,15 @@ class AudioPreferences(context: Context) {
         set(value) = prefs.edit { putInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.normalize(value)) }
 
     /**
+     * 左声道的补偿倍数（%）：车机左声道功放偏小时把它放大，100 为原样。
+     * 手机送来的立体声两声道电平一样，左右不平衡出在车机放大器上，只能在车机侧补。
+     * 只认 [LEFT_GAIN_CHOICES] 里的值，别的按 100。
+     */
+    var leftGainPercent: Int
+        get() = prefs.getInt(KEY_LEFT_GAIN, 100).takeIf { it in LEFT_GAIN_CHOICES } ?: 100
+        set(value) = prefs.edit { putInt(KEY_LEFT_GAIN, if (value in LEFT_GAIN_CHOICES) value else 100) }
+
+    /**
      * 导航播报那一路是否自己向系统申请音频焦点。默认开。
      *
      * 关掉后导航 TTS 走独立声道，完全不申请焦点，靠车机 HAL / AudioPolicy 混音；
@@ -194,6 +203,9 @@ class AudioPreferences(context: Context) {
         /** 设置页给的「声音延后」档位（毫秒），0 是最低。 */
         val DELAY_CHOICES = listOf(0, 50, 100, 150, 200, 300)
 
+        /** 左声道补偿的档位（%）。超过 200 会明显削波，不再往上给。 */
+        val LEFT_GAIN_CHOICES = listOf(100, 110, 120, 130, 140, 150, 175, 200)
+
         /** 记录的读改写在协议线程和界面线程上都会发生。 */
         private val LOCK = Any()
 
@@ -208,6 +220,7 @@ class AudioPreferences(context: Context) {
         private const val MAX_UDP_PHONES = 32
         private const val KEY_MULTI_BUS = "debug_multi_bus"
         private const val KEY_DELAY = "delay_millis"
+        private const val KEY_LEFT_GAIN = "left_gain_percent"
         private const val KEY_LOW_LATENCY = "debug_low_latency"
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"

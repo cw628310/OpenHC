@@ -11,6 +11,10 @@
     <string name="settings_audio_delay_min">最低</string>
     <string name="settings_audio_delay_plus">+%1$d ms</string>
     <string name="settings_audio_delay_hint">声音比画面早（口型对不上）时往上调，声音整体往后挪。下次连接生效。</string>
+    <string name="settings_audio_balance">左声道补偿</string>
+    <string name="settings_audio_balance_off">不补偿</string>
+    <string name="settings_audio_balance_item">左 +%1$d%%</string>
+    <string name="settings_audio_balance_hint">左边喇叭明显比右边小时往上调，把左声道单独放大。手机送来的左右声道电平是一样的，不平衡出在车机放大器上。下次连接生效。</string>
     <string name="settings_audio_navigation_stream">导航声道</string>
     <string name="settings_audio_navigation_stream_hint">一般留「自动」。导航和音乐的音量连在一起时，换一个号试试，点「试听」确认。</string>
     <string name="settings_audio_media_stream">音乐声道</string>

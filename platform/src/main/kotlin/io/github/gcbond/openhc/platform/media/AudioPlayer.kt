@@ -29,6 +29,11 @@ class AudioPlayer(
     private val listener: Listener = Listener { },
     val tuning: AudioTuning = AudioTuning(),
     val usage: AudioUsage = AudioUsage.MEDIA,
+    /**
+     * 左声道增益（1.0 = 原样）。用来补偿车机放大器左右不平衡：手机送来的立体声两条声道电平一样，
+     * 但有些改装主板的左声道功放偏小，听感是「左边比右边小很多」，这里把左声道按比例放大。
+     */
+    private val leftGain: Float = 1f,
 ) : Closeable {
 
     enum class Encoding { PCM_16, AAC }
@@ -149,6 +154,9 @@ class AudioPlayer(
     private var decoderErrors = 0
     private var presentationUs = 0L
     private var pcm = ByteArray(PCM_SCRATCH)
+
+    /** 左声道补偿用的暂存区（只在播放线程上访问）；不补偿时一直是空的。 */
+    private var balanceScratch = ByteArray(0)
     private val info = MediaCodec.BufferInfo()
     private var reportedDropped = 0L
     private var appliedVolume = 1f
@@ -357,9 +365,22 @@ class AudioPlayer(
                 emit(Event.Resumed(buffered))
             }
         }
+        var buf = data
+        var from = offset
+        var size = length
+        // 左声道补偿：数据可能是复用的解码缓冲（AAC 路径），不能就地改，先复制到自己的暂存区。
+        val gain = leftGain
+        if (gain != 1f && trackChannels == 2 && size >= 4) {
+            if (balanceScratch.size < size) balanceScratch = ByteArray(size)
+            System.arraycopy(data, offset, balanceScratch, 0, size)
+            boostLeft(balanceScratch, size, gain)
+            buf = balanceScratch
+            from = 0
+            size = length
+        }
         var done = 0
-        while (done < length && !closed) {
-            val n = t.write(data, offset + done, length - done, AudioTrack.WRITE_BLOCKING)
+        while (done < size && !closed) {
+            val n = t.write(buf, from + done, size - done, AudioTrack.WRITE_BLOCKING)
             if (n < 0) {
                 fatal("AudioTrack.write 返回 $n")
                 return
@@ -368,6 +389,18 @@ class AudioPlayer(
             done += n
         }
         framesWritten += done / trackFrameBytes
+    }
+
+    /** 把 16 位小端立体声数据的左声道乘上 [gain]（就地改）；右声道和尾部不足一帧的字节不动。 */
+    private fun boostLeft(data: ByteArray, length: Int, gain: Float) {
+        var i = 0
+        while (i + 3 < length) {
+            val sample = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
+            val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            data[i] = (scaled and 0xFF).toByte()
+            data[i + 1] = ((scaled shr 8) and 0xFF).toByte()
+            i += 4
+        }
     }
 
     /** 调用方要的音量变了（或刚建好音轨，[force]）就设到音轨上。 */
