@@ -150,7 +150,6 @@ private enum class SettingsCategory(val label: Int) {
     PICTURE(R.string.settings_group_picture),
     CONNECTION(R.string.settings_group_connection),
     STARTUP(R.string.settings_boot_title),
-    AUDIO(R.string.settings_audio),
     KEYS(R.string.settings_media_keys),
     DIAGNOSTICS(R.string.settings_group_diagnostics),
 }
@@ -159,7 +158,6 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.PICTURE -> Glyphs.Monitor
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.STARTUP -> Glyphs.Power
-    SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.DIAGNOSTICS -> Glyphs.Document
 }
@@ -193,7 +191,6 @@ private fun CategoryContent(
             BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {
                 ConnectOnBluetoothSetting(wireless)
             }
-        SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
     }
