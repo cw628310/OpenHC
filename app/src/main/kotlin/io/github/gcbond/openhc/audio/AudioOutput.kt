@@ -62,6 +62,11 @@ internal class AudioOutput(
     /** 左声道补偿倍数（设置里选的档位），补偿车机左声道功放偏小。 */
     private val leftGain: Float = prefs.leftGainPercent / 100f
 
+    /** 三段均衡（毫贝），挂到每条音轨的 session 上；全 0 表示不开。 */
+    private val bassMb = prefs.bassDb * 100
+    private val midMb = prefs.midDb * 100
+    private val trebleMb = prefs.trebleDb * 100
+
     /**
      * 播视频时的音乐参数：**中等厚度**，兼顾音画同步和不断音。
      *
@@ -816,14 +821,15 @@ internal class AudioOutput(
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS)
             else -> tuning
         }
-        stream.player = AudioPlayer(format, stream, chosen, usage, leftGain)
+        stream.player = AudioPlayer(format, stream, chosen, usage, leftGain, bassMb, midMb, trebleMb)
         volumes[usage]?.let { stream.player.setVolume(it) }
         streams[laneKey] = stream
         Log.i(
             TAG,
             "[$attemptId] 建播放器：${stream.label()}，$format，音轨用途 ${usage.label}" +
                 "（按载荷判断是 ${packet.codec.label}，声明的是 ${info.codec.label}）；${stream.player.tuning}" +
-                (if (leftGain != 1f) "；左声道补偿 ${(leftGain * 100).toInt()}%" else ""),
+                (if (leftGain != 1f) "；左声道补偿 ${(leftGain * 100).toInt()}%" else "") +
+                (if (bassMb != 0 || midMb != 0 || trebleMb != 0) "；均衡 低${prefs.bassDb}dB/中${prefs.midDb}dB/高${prefs.trebleDb}dB" else ""),
         )
         return stream
     }

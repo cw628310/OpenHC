@@ -55,6 +55,9 @@ internal fun AudioSettingsSection() {
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var leftGain by remember { mutableIntStateOf(prefs.leftGainPercent) }
+    var bass by remember { mutableIntStateOf(prefs.bassDb) }
+    var mid by remember { mutableIntStateOf(prefs.midDb) }
+    var treble by remember { mutableIntStateOf(prefs.trebleDb) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
     var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
@@ -96,6 +99,9 @@ internal fun AudioSettingsSection() {
             leftGain = leftGains[index]
             prefs.leftGainPercent = leftGains[index]
         }
+        EqRow(stringResource(R.string.settings_audio_eq_bass), bass) { bass = it; prefs.bassDb = it }
+        EqRow(stringResource(R.string.settings_audio_eq_mid), mid) { mid = it; prefs.midDb = it }
+        EqRow(stringResource(R.string.settings_audio_eq_treble), treble) { treble = it; prefs.trebleDb = it }
         StreamRow(
             title = stringResource(R.string.settings_audio_navigation_stream),
             summary = stringResource(R.string.settings_audio_navigation_stream_summary),
@@ -162,6 +168,22 @@ private class PreviewNote(val text: String, val warn: Boolean)
  * 一路声音放到哪个声道：名称 / 说明 / 上次试听的结果，右边「试听」；下面一排能左右滑的「自动 1 2 … 20」。
  * 试听和正式播放用同一个建音轨函数（[AudioPreview]），听到的就是连上以后走的路；换了声道就清掉上次的结果。
  */
+/** 均衡的一档：低/中/高音共用一个行样式，0 显示「原样」，其余显示 dB。 */
+@Composable
+private fun EqRow(title: String, value: Int, onChange: (Int) -> Unit) {
+    val choices = AudioPreferences.EQ_CHOICES
+    ChoiceRow(
+        title = title,
+        summary = stringResource(R.string.settings_audio_eq_summary),
+        options = choices.map {
+            if (it == 0) stringResource(R.string.settings_audio_eq_off)
+            else stringResource(R.string.settings_audio_eq_item, it)
+        },
+        selected = choices.indexOf(value),
+        description = stringResource(R.string.settings_audio_eq_hint),
+    ) { index -> onChange(choices[index]) }
+}
+
 @Composable
 private fun StreamRow(
     title: String,
@@ -180,6 +202,10 @@ private fun StreamRow(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 RowHeader(title, description, summary = summary)
+                // 声道护栏：选中别家车机的厂商预设号时明确提醒——本机只支持立体声，选错会没声或跑错喇叭。
+                AudioStreamChoice.vehiclePreset(selected)?.let { preset ->
+                    RowNote(stringResource(R.string.settings_audio_stream_preset_warn, preset), warn = true)
+                }
                 note?.let { RowNote(it.text, warn = it.warn) }
             }
             Spacer(Modifier.width(12.dp))

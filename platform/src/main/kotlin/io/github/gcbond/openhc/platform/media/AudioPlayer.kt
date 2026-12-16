@@ -34,6 +34,11 @@ class AudioPlayer(
      * 但有些改装主板的左声道功放偏小，听感是「左边比右边小很多」，这里把左声道按比例放大。
      */
     private val leftGain: Float = 1f,
+
+    /** 三段均衡（毫贝，100 = 1dB）：低/中/高音，全 0 表示不开音效。挂在每条音轨的 session 上。 */
+    private val bassMb: Int = 0,
+    private val midMb: Int = 0,
+    private val trebleMb: Int = 0,
 ) : Closeable {
 
     enum class Encoding { PCM_16, AAC }
@@ -157,6 +162,9 @@ class AudioPlayer(
 
     /** 左声道补偿用的暂存区（只在播放线程上访问）；不补偿时一直是空的。 */
     private var balanceScratch = ByteArray(0)
+
+    /** 这条音轨上挂的均衡（只在播放线程上访问）；没开音效时是 null。 */
+    private var effects: AudioEffects? = null
     private val info = MediaCodec.BufferInfo()
     private var reportedDropped = 0L
     private var appliedVolume = 1f
@@ -303,6 +311,15 @@ class AudioPlayer(
         framesWritten = 0
         playing = false
         latency = null
+        // 音效挂在音轨自己的 session 上，重建音轨时旧的要先放掉。
+        effects?.release()
+        effects = null
+        var effectsNote = ""
+        if (bassMb != 0 || midMb != 0 || trebleMb != 0) {
+            val fx = AudioEffects(created.audioSessionId, bassMb, midMb, trebleMb)
+            effects = fx
+            effectsNote = fx.note
+        }
         applyVolume(true)
         emit(
             Event.TrackReady(
@@ -314,7 +331,7 @@ class AudioPlayer(
                 capacityFrames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) created.bufferCapacityInFrames else null,
                 lowLatencyRequested = built.lowLatencyRequested,
                 performanceMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) created.performanceMode else null,
-                attributesNote = built.route,
+                attributesNote = listOf(built.route, effectsNote).filter { it.isNotEmpty() }.joinToString("；"),
             ),
         )
         return created
@@ -391,16 +408,35 @@ class AudioPlayer(
         framesWritten += done / trackFrameBytes
     }
 
-    /** 把 16 位小端立体声数据的左声道乘上 [gain]（就地改）；右声道和尾部不足一帧的字节不动。 */
+    /**
+     * 把 16 位小端立体声数据的左声道乘上 [gain]，然后**左右两声道都过软限幅**（就地改）。
+     * 补偿会推高电平，硬削波在大音量时是破音；软限幅在接近满幅时渐近压缩，听感只是略闷而不是破。
+     * 尾部不足一帧的字节不动。
+     */
     private fun boostLeft(data: ByteArray, length: Int, gain: Float) {
         var i = 0
         while (i + 3 < length) {
-            val sample = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
-            val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            data[i] = (scaled and 0xFF).toByte()
-            data[i + 1] = ((scaled shr 8) and 0xFF).toByte()
+            val left = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
+            val right = ((data[i + 3].toInt() shl 8) or (data[i + 2].toInt() and 0xFF)).toShort().toInt()
+            writeSample(data, i, softClip((left * gain).toInt()))
+            writeSample(data, i + 2, softClip(right))
             i += 4
         }
+    }
+
+    private fun writeSample(data: ByteArray, at: Int, value: Int) {
+        data[at] = (value and 0xFF).toByte()
+        data[at + 1] = ((value shr 8) and 0xFF).toByte()
+    }
+
+    /** 软限幅：|v| 不超过 [SOFT_KNEE] 原样输出，超过后渐近压向满幅，永不超过 ±32767。 */
+    private fun softClip(v: Int): Int {
+        val a = if (v < 0) -v else v
+        if (a <= SOFT_KNEE) return v
+        val range = Short.MAX_VALUE.toInt() - SOFT_KNEE
+        val over = a - SOFT_KNEE
+        val out = SOFT_KNEE + (range.toLong() * over / (over + range)).toInt()
+        return if (v < 0) -out else out
     }
 
     /** 调用方要的音量变了（或刚建好音轨，[force]）就设到音轨上。 */
@@ -572,6 +608,8 @@ class AudioPlayer(
         val t = track ?: return
         track = null
         playing = false
+        effects?.release()
+        effects = null
         try {
             t.pause()
             t.flush()
@@ -602,5 +640,8 @@ class AudioPlayer(
         const val MAX_DECODER_ERRORS = 5
         const val PCM_SCRATCH = 16 * 1024
         const val UINT32 = 0xFFFF_FFFFL
+
+        /** 软限幅的拐点（约 -2.5dB），超过这个电平开始压缩。 */
+        const val SOFT_KNEE = 24_576
     }
 }

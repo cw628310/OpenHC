@@ -111,6 +111,19 @@ class AudioPreferences(context: Context) {
         get() = prefs.getInt(KEY_LEFT_GAIN, 100).takeIf { it in LEFT_GAIN_CHOICES } ?: 100
         set(value) = prefs.edit { putInt(KEY_LEFT_GAIN, if (value in LEFT_GAIN_CHOICES) value else 100) }
 
+    /** 三段均衡（dB）：低/中/高音，0 为原样；只认 [EQ_CHOICES] 里的值。挂到每条音轨的 session 上。 */
+    var bassDb: Int
+        get() = prefs.getInt(KEY_EQ_BASS, 0).takeIf { it in EQ_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_EQ_BASS, if (value in EQ_CHOICES) value else 0) }
+
+    var midDb: Int
+        get() = prefs.getInt(KEY_EQ_MID, 0).takeIf { it in EQ_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_EQ_MID, if (value in EQ_CHOICES) value else 0) }
+
+    var trebleDb: Int
+        get() = prefs.getInt(KEY_EQ_TREBLE, 0).takeIf { it in EQ_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_EQ_TREBLE, if (value in EQ_CHOICES) value else 0) }
+
     /**
      * 导航播报那一路是否自己向系统申请音频焦点。默认开。
      *
@@ -206,6 +219,9 @@ class AudioPreferences(context: Context) {
         /** 左声道补偿的档位（%）。超过 200 会明显削波，不再往上给。 */
         val LEFT_GAIN_CHOICES = listOf(100, 110, 120, 130, 140, 150, 175, 200)
 
+        /** 均衡的档位（dB）。+6dB 往上容易和左声道补偿叠加削波，不再给更大。 */
+        val EQ_CHOICES = listOf(-6, -4, -2, 0, 2, 4, 6)
+
         /** 记录的读改写在协议线程和界面线程上都会发生。 */
         private val LOCK = Any()
 
@@ -221,6 +237,9 @@ class AudioPreferences(context: Context) {
         private const val KEY_MULTI_BUS = "debug_multi_bus"
         private const val KEY_DELAY = "delay_millis"
         private const val KEY_LEFT_GAIN = "left_gain_percent"
+        private const val KEY_EQ_BASS = "eq_bass_db"
+        private const val KEY_EQ_MID = "eq_mid_db"
+        private const val KEY_EQ_TREBLE = "eq_treble_db"
         private const val KEY_LOW_LATENCY = "debug_low_latency"
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"

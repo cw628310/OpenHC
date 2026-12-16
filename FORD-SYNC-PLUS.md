@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 424` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 425` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -64,10 +64,26 @@
 
 手机送来的立体声左右电平一致，链路只是 PCM 原样透传；不平衡出在车机侧（左声道功放增益偏小）。设置 → 声音新增「左声道补偿」，`+10% ~ +200%` 分档，在写音轨前只放大左声道采样，右声道不动，默认不补偿。日志里会显示 `左声道补偿 N%`。
 
+### 11. 三段均衡、软限幅与声道护栏（425）
+
+先用 ADB 采集了这台车机的音频通路（`audio_policy_configuration.xml`、`mixer_paths`、`dumpsys media.audio_policy/audio_flinger`、`tinymix`），结论是：
+
+- 三块声卡：NXP **SAF7754**（carlife / reference / voice-fe）、CSR 蓝牙（BT_PCM）、TDM（media-fe）；
+- 所有 mixPort 的 `channelMasks` **只有 MONO / STEREO**，输出设备只有 `Speaker` 一个，四条输出线程全汇到它；
+- `tinymix` 报 `Number of controls: 0`，SAF7754 没暴露 ALSA 控件。
+
+因此**「检测六个喇叭 + 每喇叭独立分频」在 App 层做不了**：系统只收 2 声道，分到六个喇叭、高低音分频都在 SAF7754 内部。真分频只能改 HAL + DSP 配置（需要 BSP 源码并重新烧机）。
+
+在此约束下本版做了能做的部分：
+
+- **三段均衡**：低 / 中 / 高音各 `-6 ~ +6 dB`，挂系统已注册的 `Equalizer` 到每条音轨的 session，按频段中心频率划分（<250Hz 低音、>2kHz 高音、其余中音）；挂不上只记日志，不影响播放。
+- **软限幅**：左声道补偿原来是硬削波，大音量会破音；现在超过约 -2.5dB 拐点后渐近压缩，左右声道都过，永不超过满幅。
+- **声道护栏**：设置里选中别家车机的厂商预设号（3 Apollo / 10 BYD / 11 长安 / 34 东风·凯迪拉克·哈弗）时显示警告——本机只有立体声，选它可能没声或跑到个别喇叭。
+
 ## 安装
 
 1. 允许车机安装未知来源应用。
-2. 覆盖安装本仓库 Releases 里的 APK（版本号 424 > 上游 418，可正常升级）。
+2. 覆盖安装本仓库 Releases 里的 APK（版本号 425 > 上游 418，可正常升级）。
 3. **换签名要重装**：从 `hicarlab-test` 换成平台签名（或反过来）时，先 `adb uninstall io.github.gcbond.openhc` 再安装，否则会报签名不一致。同签名可直接覆盖。
 4. 装进系统分区（可选，需要 root）：`/system/priv-app/OpenHC/OpenHC.apk`，`chmod 644` 后执行 `restorecon`，重启生效。平台签名只是获得系统信任，特权权限仍需 ROM 侧的 `privapp-permissions` 白名单。
 5. 首次无线连接会申请录音权限，请允许（否则通话声音留在手机上）。

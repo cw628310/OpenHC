@@ -15,6 +15,14 @@
     <string name="settings_audio_balance_off">不补偿</string>
     <string name="settings_audio_balance_item">左 +%1$d%%</string>
     <string name="settings_audio_balance_hint">左边喇叭明显比右边小时往上调，把左声道单独放大。手机送来的左右声道电平是一样的，不平衡出在车机放大器上。下次连接生效。</string>
+    <string name="settings_audio_eq_bass">低音</string>
+    <string name="settings_audio_eq_mid">中音</string>
+    <string name="settings_audio_eq_treble">高音</string>
+    <string name="settings_audio_eq_summary">按频段微调音色</string>
+    <string name="settings_audio_eq_off">原样</string>
+    <string name="settings_audio_eq_item">%+1$d dB</string>
+    <string name="settings_audio_eq_hint">负值衰减、正值提升。同时开了「左声道补偿」时，大音量下可能破音，退一档即可。下次连接生效。</string>
+    <string name="settings_audio_stream_preset_warn">选中的是别家车机的专用声道（%1$s）。本机只支持立体声输出，选它可能没声、或声音跑到个别喇叭；一般请用「自动」。</string>
     <string name="settings_audio_navigation_stream">导航声道</string>
     <string name="settings_audio_navigation_stream_hint">一般留「自动」。导航和音乐的音量连在一起时，换一个号试试，点「试听」确认。</string>
     <string name="settings_audio_media_stream">音乐声道</string>
