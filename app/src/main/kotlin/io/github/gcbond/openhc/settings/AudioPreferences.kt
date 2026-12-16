@@ -9,6 +9,7 @@ import io.github.gcbond.openhc.core.dmsdp.audio.PcmVerdict
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneRef
 import io.github.gcbond.openhc.core.session.AudioSettings
 import io.github.gcbond.openhc.core.session.MicSettings
+import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.AudioStreamChoice
 import io.github.gcbond.openhc.platform.media.AudioTuning
 
@@ -24,6 +25,24 @@ class AudioPreferences(context: Context) {
 
     init {
         migrateStreamsOnce()
+        lockMediaStreamAuto()
+    }
+
+    /**
+     * 媒体声道固定「自动」。
+     *
+     * 手选任何声道号都会走老接口 `AudioTrack(streamType, …)` 建音轨，系统把用途记成 `USAGE_UNKNOWN`
+     * （见 [io.github.gcbond.openhc.platform.media.PcmTrack]）。用途不明时音频策略按默认策略处理，
+     * 路由会随并发情况漂——福特 Sync+ 实测（13:12、13:21 两次 `dumpsys audio`）：媒体音轨是
+     * `usage=USAGE_UNKNOWN`，听感就是「有时正常、有时音质变、有时只剩一个喇叭」；改回自动后变成
+     * `USAGE_MEDIA + CONTENT_TYPE_MUSIC`，和车机自带音乐一字不差。
+     *
+     * 所以每次启动都收敛一次，旧设置或界面误选都拉不回来。导航声道仍可在设置页手动指定。
+     */
+    private fun lockMediaStreamAuto() {
+        if (prefs.getInt(KEY_MEDIA_STREAM, AudioStreamChoice.AUTO) == AudioStreamChoice.AUTO) return
+        prefs.edit { putInt(KEY_MEDIA_STREAM, AudioStreamChoice.AUTO) }
+        Log.i(TAG, "媒体声道设置不是「自动」，已改回自动：手选声道号会让系统把用途记成未知，声音会时好时坏")
     }
 
     /**
@@ -228,6 +247,7 @@ class AudioPreferences(context: Context) {
         /** 车机独立导航声道的实测值（DuerOS / LINCOLN 车机为 11）。 */
         private const val CAR_NAVIGATION_STREAM = 11
 
+        private const val TAG = "OpenHC-Audio"
         private const val FILE = "openhc-audio"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_CODEC = "debug_codec"

@@ -59,7 +59,6 @@ internal fun AudioSettingsSection() {
     var mid by remember { mutableIntStateOf(prefs.midDb) }
     var treble by remember { mutableIntStateOf(prefs.trebleDb) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
-    var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
     var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
 
     SettingsGroup(stringResource(R.string.settings_audio)) {
@@ -113,16 +112,14 @@ internal fun AudioSettingsSection() {
             navigationStream = it
             prefs.navigationStream = it
         }
-        StreamRow(
-            title = stringResource(R.string.settings_audio_media_stream),
-            summary = stringResource(R.string.settings_audio_media_stream_summary),
-            description = stringResource(R.string.settings_audio_media_stream_hint),
-            usage = AudioUsage.MEDIA,
-            selected = mediaStream,
-            lowLatency = prefs.lowLatency,
-        ) {
-            mediaStream = it
-            prefs.mediaStream = it
+        // 音乐声道固定「自动」，不给选：手选声道号会用老接口建音轨，系统把用途记成 USAGE_UNKNOWN，
+        // 路由随并发情况漂，听感就是「有时正常、有时音质变、有时只剩一个喇叭」（见 AudioPreferences.lockMediaStreamAuto）。
+        GroupRow {
+            RowHeader(
+                stringResource(R.string.settings_audio_media_stream),
+                stringResource(R.string.settings_audio_media_stream_hint),
+                summary = stringResource(R.string.settings_audio_media_stream_locked),
+            )
         }
         GroupRow {
             RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
