@@ -133,3 +133,15 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 
 本仓库保留上游的提交历史（0.3.7/0.3.8 的合并关系完整），本地改动以独立提交叠加，便于后续继续跟随上游更新。
 如上游修复了同类问题，以「功能等价」为准合并，不重复造轮子。
+
+## 附：与 HelloCar 的协议对照
+
+对照对象：`DiZhuang1/HelloCar-HiCar-Android`（另一套公开的 HiCar 车机端实现，Rust 协议核心 + Kotlin UI，Apache-2.0，仅无线、在比亚迪 DiLink + 荣耀手机上验证）。它的 `docs/protocol-notes.md` 独立记录了 Nearby 广播、RFCOMM 与 HiSight 时序，可用来交叉验证我们的实现。
+
+结论：**广播格式完全一致，我们不需要移植；只有「融合桌面」这条两边都没做，且不该盲填。**
+
+1. **BLE 广播（一致）**：Service Data 挂 16 位 UUID `FDEE`，载荷 11 字节 `01 01 01 03 <车型前6位> 04 <后2位> 10 <序列号>`。我们的实现在 [BleAdvertisement.kt](core/nearby/src/main/kotlin/io/github/gcbond/openhc/core/nearby/BleAdvertisement.kt)，另外还支持 tag `11` 发射功率、随机地址声明（末尾 `FF 01`）和序列号重发布（`ReconnectBeaconMachine`），比它记录的更完整。
+2. **蓝牙信道（一致）**：`FE35`/`FE36` 由 SDP 动态发现，车机侧注册 server socket 让系统分配信道即可——与我们 `WirelessPlatformExecutor` 的做法相同。
+3. **HiSight 能力表（两边都缺 5 项）**：都会回 `his_version` / `his_video_formats` / `his_device_type` / `his_uibc_capability`（另加 `his_feature`），都**不回** `his_extended_field`、`his_media_capability`、`his_player_controller_capability`、`his_presentation_url`、`hn_magic_audio_enabled`。所以两边都不支持「融合桌面」；HelloCar 作者也写明盲填有被手机拒绝协商的风险，需要先抓原生支持该功能的车机应答做模板——我们同样不要凭猜填。
+4. **音频通路（架构不同）**：HelloCar 走 HiSight 的 RTP/UDP 音频（ADTS/AAC），所以必须回 `his_audio_codecs: 1`；我们走 DMSDP 虚拟音频设备（PCM），不声明 HiSight 音频能力。这解释了两边音频症状形态不同（它偶发加速/杂音，我们单喇叭/音质变），但根都在车机的 DSP 通路上。
+5. **不建议移植**：Rust 协议核心、自研 HiChain（我们用官方 `com.huawei.authagent`，免 PIN 更稳）、UDP 音频（会丢掉 v425/v426 的均衡与声道修复），以及它 800×480 / 2 Mbps 的保守媒体参数。
