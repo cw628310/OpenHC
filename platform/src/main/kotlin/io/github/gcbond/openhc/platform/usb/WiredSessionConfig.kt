@@ -113,11 +113,21 @@ class WiredTimeouts(
      * 那时设成 800 左右能免掉一个多余的授权框；没声明过滤器时等也白等，所以默认 0。
      */
     val permissionGraceMs: Long = 0,
+    /**
+     * 等手机切换期间（已发 carInfo、还没等到 USB 网卡）手机被拔下后，多久结束这次会话回到等插线。
+     *
+     * 手机切模式时普通设备会先断开、约 1.5 秒后网卡设备出现，所以要给一点宽限；但不能像
+     * [phoneSwitchMs] 那样干等 90 秒，否则拔线重插要等很久，新插入也可能被旧会话占着。
+     */
+    val phoneSwitchUnplugGraceMs: Long = 5_000,
+    /** 会话收尾（关数据面、关 USB、关 TUN）的上限；超时就强制释放会话锁，避免后续一直报「已有有线会话」。 */
+    val sessionEndWatchdogMs: Long = 15_000,
     /** 建 TUN 的上限。 */
     val vpnEstablishMs: Long = 5_000,
 ) {
     init {
         require(phoneWaitMs >= 0 && phonePermissionMs > 0 && phoneSwitchHintMs > 0 && phoneSwitchMs > 0) { "超时非法" }
         require(usbNetworkPermissionMs > 0 && permissionGraceMs >= 0 && vpnEstablishMs > 0) { "超时非法" }
+        require(phoneSwitchUnplugGraceMs > 0 && sessionEndWatchdogMs > 0) { "超时非法" }
     }
 }

@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 427` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 428` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -109,6 +109,15 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 - 三段均衡 = 0、左声道补偿 = 100%（不补偿）、声音延后 = 0、低延迟输出 = 开、多声道分流 = 开
 
 底层实现（`AudioPreferences`、`AudioPlayer`、`AudioEffects` 等）保留，后续要恢复界面只需重新接上 `AudioSettingsSection`。
+
+### 14. 有线连接对齐实测能连的 1.0.7 Lite（428）
+
+拿 `OpenHC-1.0.7-SyncPlus.Lite`（同源、更精简）反汇编对比，两端 USB 链路实现相同（插线过滤表、授权 action、carInfo 控制传输、会话状态机逐项一致），差异只有四处，本版逐条对齐：
+
+1. **默认走用户态协议栈**：Lite 的 dex 里没有任何 `VpnService`/`tun0` 引用，有线固定走 `USB_PRIVATE_IPV4` 用户态栈。我们原来默认「自动」（有 VPN 授权就走 TUN），车机上给过授权或常开代理时 TUN 会建不起来/被顶掉。现在 `WiredNetworkMode` 默认 `USER_STACK`，并在升级时把「没选过」和「停在自动」的一次性改过来，用户显式选过 TUN 的不动。
+2. **15 秒收尾看门狗**：`end()` 可能卡在关数据面 / 关 USB / 关 TUN 上，导致会话锁不释放，之后每次开始都报「已有有线会话」。现在收尾开始时起一个守护线程，超时强制释放会话锁；`begin()` 发现上一次会话已是 `ENDED` 状态时直接接管。
+3. **等切换期间拔线超 5 秒提前结束**：`WAIT_NCM` 收到拔线只记日志、要干等 `phoneSwitchMs`（90 秒）。现在加 5 秒宽限（手机切模式约 1.5 秒出现网卡），超时就结束会话回去重新等插线。
+4. **补 USB 诊断日志**：网卡就绪、打开 USB 网卡失败原因都会单独记一行，便于对照。
 
 ## 安装
 

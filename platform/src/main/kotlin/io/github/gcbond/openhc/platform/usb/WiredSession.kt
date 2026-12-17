@@ -126,7 +126,15 @@ class WiredSession(
     // ---------------------------------------------------------------- 阶段推进
 
     private fun begin() {
-        if (!ACTIVE.compareAndSet(null, this)) return end(WiredEndReason.BUSY)
+        if (!ACTIVE.compareAndSet(null, this)) {
+            // 上一次会话可能已经结束（phase=ENDED）但收尾卡在关 USB / 关 TUN / 等搬运线程上，
+            // 没能释放会话锁。这时直接接管，别让「已有有线会话」一直挂着（与 Lite 版的 15 秒兜底同理）。
+            val previous = ACTIVE.get()
+            if (previous == null || previous.phase != Phase.ENDED || !ACTIVE.compareAndSet(previous, this)) {
+                return end(WiredEndReason.BUSY)
+            }
+            Log.i(TAG, "上一次有线会话已结束但会话锁没释放，直接接管")
+        }
         if (stopRequested) return end(WiredEndReason.STOPPED)
         val usb = app.getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: return end(WiredEndReason.USB_HOST_UNSUPPORTED)
@@ -279,6 +287,7 @@ class WiredSession(
         val link = try {
             NcmUsbLink.open(usb, device, Build.VERSION.SDK_INT) { log(it) }
         } catch (e: IOException) {
+            log("打开 USB 网卡失败：${e.message}")
             return end(WiredEndReason.USB_NETWORK_UNUSABLE, e.message)
         }
         usbLink = link
@@ -326,7 +335,7 @@ class WiredSession(
         }
         if (stopRequested) return end(WiredEndReason.STOPPED)
         enterPhase(Phase.CONNECTED)
-        log("用户态协议栈模式：链路已交给上层，不建 TUN")
+        log("USB 网卡就绪：链路交给上层（用户态协议栈），不建 TUN")
         setState(WiredState.Connected(network))
     }
 
@@ -402,7 +411,12 @@ class WiredSession(
         when (phase) {
             Phase.PERMISSION_PHONE -> backToWaitPhone("授权前手机被拔掉")
             // 手机切成 USB 网卡时，普通状态的设备会先断开、约 1.5 秒后网卡设备出现（实测），这是预期的。
-            Phase.WAIT_NCM -> log("普通状态的手机已断开，等 USB 网卡出现")
+            // 但拔线重插也长这样：给一点宽限，网卡没出现就结束这次会话，回去重新等插线。
+            Phase.WAIT_NCM -> {
+                log("普通状态的手机已断开，等 USB 网卡出现")
+                val grace = config.timeouts.phoneSwitchUnplugGraceMs
+                timeout(grace) { end(WiredEndReason.PHONE_UNPLUGGED, "等切换期间拔线超过 ${grace} ms") }
+            }
             Phase.PERMISSION_NCM, Phase.CONNECTED -> end(WiredEndReason.PHONE_UNPLUGGED)
             Phase.IDLE, Phase.WAIT_PHONE, Phase.ENDED -> Unit
         }
@@ -440,6 +454,7 @@ class WiredSession(
     private fun end(reason: WiredEndReason, detail: String? = null) {
         if (phase == Phase.ENDED) return
         enterPhase(Phase.ENDED)
+        armEndWatchdog()
         onGranted = null
         handler?.removeCallbacksAndMessages(null)
         unregisterReceiver()
@@ -461,6 +476,27 @@ class WiredSession(
                 it.quit()
             }
         }
+    }
+
+    /**
+     * 收尾可能卡在关 USB、关 TUN 或等搬运线程退出上；超过上限就强制释放会话锁。
+     * 不这么做的话，一次卡住的收尾会让之后每次开始都直接报「已有有线会话」，只能重启应用。
+     */
+    private fun armEndWatchdog() {
+        val limit = config.timeouts.sessionEndWatchdogMs
+        val watchdog = Thread {
+            try {
+                Thread.sleep(limit)
+            } catch (e: InterruptedException) {
+                return@Thread
+            }
+            if (ACTIVE.compareAndSet(this, null)) {
+                Log.i(TAG, "会话收尾超过 ${limit} ms 仍未完成，强制释放会话锁")
+            }
+        }
+        watchdog.isDaemon = true
+        watchdog.name = "OpenHC-Wired-Watchdog"
+        watchdog.start()
     }
 
     // ---------------------------------------------------------------- 工具
