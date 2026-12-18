@@ -31,7 +31,6 @@ import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.platform.net.NtbPort
-import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
 import io.github.gcbond.openhc.platform.usb.UsbStage
@@ -46,9 +45,7 @@ import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.VideoPreferences
-import io.github.gcbond.openhc.settings.WiredNetworkPreferences
 import io.github.gcbond.openhc.settings.WiredRoute
-import io.github.gcbond.openhc.settings.WiredRoutePolicy
 import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -324,21 +321,12 @@ class ConnectionController(context: Context) {
             IdentityLoader.Result.Missing -> return block(Notice.IdentityMissing)
             is IdentityLoader.Result.Invalid -> return block(Notice.IdentityInvalid(loaded.reason))
         }
-        // 有线走哪条路由设置决定（自动 / 总是 TUN / 总是用户态协议栈，见 WiredRoutePolicy）。
-        // VPN 授权只有走 TUN 才需要：自动模式下没授权就降级到用户态协议栈，用户态协议栈档完全不碰 VPN。
-        // 这里算一次、存进 Attempt.route，后面 startWired 复用同一个结果——两处各算一遍会在中途授权状态
-        // 变化时分叉，出现「先启了内核 runner，再建 UsbSocketRunner 调 session.start」的撞车。
-        val vpnGranted = VpnConsent.isGranted(app)
-        val wiredRoute = WiredRoutePolicy.decide(WiredNetworkPreferences(app).mode, vpnGranted)
-        Log.i(TAG, "VPN 授权：${if (vpnGranted) "有" else "无"}；有线方式：${wiredRoute.reason}")
-        // 每次开始前都重查：别的 VPN 应用被启用后，本应用的授权会被取代。走用户态协议栈时不需要授权。
-        if (!wiredRoute.userStack) {
-            when (val consent = VpnConsent.check(app)) {
-                VpnConsent.Status.Granted -> Unit
-                is VpnConsent.Status.NeedsUserConsent -> return block(Notice.VpnConsentRequired)
-                is VpnConsent.Status.Unavailable -> return block(Notice.VpnUnavailable(consent.reason))
-            }
-        }
+        // 429 起有线固定走用户态协议栈：不再建 TUN、不再要 VPN 授权（TUN 这条路在本分支已关闭，
+        // 设置页也不再提供档位）。原因见 FORD-SYNC-PLUS.md 第 14/15 节——车机上给过 VPN 授权或常开代理时，
+        // TUN 建不起来或被顶掉，而用户态协议栈与代理共存、和实测能稳定连的 Lite 版同路。
+        // 这里算一次、存进 Attempt.route，后面 startWired 复用同一个结果。
+        val wiredRoute = WiredRoute(userStack = true, reason = "固定用户态协议栈（不碰 VPN，TUN 已移除）")
+        Log.i(TAG, "有线方式：${wiredRoute.reason}")
         val trustStore = try {
             FileTrustStore.open(trustDir)
         } catch (e: TrustStoreCorruptException) {

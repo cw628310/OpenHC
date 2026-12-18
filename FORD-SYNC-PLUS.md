@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 428` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 429` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -118,6 +118,14 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 2. **15 秒收尾看门狗**：`end()` 可能卡在关数据面 / 关 USB / 关 TUN 上，导致会话锁不释放，之后每次开始都报「已有有线会话」。现在收尾开始时起一个守护线程，超时强制释放会话锁；`begin()` 发现上一次会话已是 `ENDED` 状态时直接接管。
 3. **等切换期间拔线超 5 秒提前结束**：`WAIT_NCM` 收到拔线只记日志、要干等 `phoneSwitchMs`（90 秒）。现在加 5 秒宽限（手机切模式约 1.5 秒出现网卡），超时就结束会话回去重新等插线。
 4. **补 USB 诊断日志**：网卡就绪、打开 USB 网卡失败原因都会单独记一行，便于对照。
+
+### 15. 精简连接方式 + 压缩包体（429）
+
+按车上实际只用得到的两条路收敛，并第一次开代码压缩：
+
+1. **有线只留用户态协议栈**：`ConnectionController.beginAttempt` 固定 `WiredRoute(userStack = true)`，不再检查或请求 VPN 授权；设置页删掉「有线连接方式」整行（`WiredModeSettingsSection` 文件删除）。TUN 相关平台类暂时保留在源码里但已不会被走到，后续可整体删。
+2. **无线只留车机自带热点**：`WirelessPreferences.carHotspot` 恒为 true、`wifiDirect` 恒为 false，应用不再自己开 LocalOnlyHotspot、也不建 WiFi 直连组；设置页「无线方式」只剩热点名/密码/频段这几项，首页扫码卡片的热点/直连切换随之不再出现。注意：用这条路必须先在设置里填对车机热点的名称和密码。
+3. **开 R8 + 资源压缩**：`isMinifyEnabled` / `isShrinkResources` 打开，新增 `app/proguard-rules.pro`——自研包 `io.github.gcbond.openhc.**` 整体 keep（协议解析、反射、序列化、JNI 回调都在里面），主要裁依赖里没用到的部分（BouncyCastle 是大头）。**体积：平台签名包 12 MB → 3.4 MB**（dex 从 3 个共 27 MB 变成 1 个 3.9 MB），已用 dexdump 确认自研类名完整保留。
 
 ## 安装
 

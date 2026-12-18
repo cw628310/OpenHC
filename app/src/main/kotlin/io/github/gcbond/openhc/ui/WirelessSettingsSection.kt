@@ -175,45 +175,28 @@ internal fun QuickConnectSetting(state: WirelessSettingsState) {
     )
 }
 
-/** 无线方式（默认车机开热点）：「5 GHz 直连」是试验功能；系统不支持时不显示这一行。 */
+/**
+ * 无线方式固定「车机自带热点」（429 起）：本分支不再提供「车机开热点（LocalOnlyHotspot）」和「WiFi 直连」，
+ * 这一行只展示方式并展开热点名/密码/频段设置。偏好读取已在 WirelessPreferences 里钉死。
+ */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
-    if (!WirelessPreferences.wifiDirectSupported) return
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
         summary = stringResource(R.string.settings_wireless_mode_summary),
         options = listOf(
-            CardOption(stringResource(R.string.settings_wireless_mode_hotspot), stringResource(R.string.settings_wireless_mode_hotspot_text)),
-            CardOption(stringResource(R.string.settings_wireless_mode_direct), stringResource(R.string.settings_wireless_mode_direct_text)),
             CardOption(stringResource(R.string.settings_wireless_mode_car), stringResource(R.string.settings_wireless_mode_car_text)),
         ),
-        selected = when {
-            state.carHotspot -> 2
-            state.wifiDirect -> 1
-            else -> 0
-        },
-        description = stringResource(R.string.settings_wireless_mode_hint),
-        // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
-        detail = { mode ->
-            when (mode) {
-                1 -> {
-                    {
-                        DetailNote(stringResource(R.string.settings_wireless_mode_direct_note), warn = true)
-                        ScanPauseSetting()
-                    }
-                }
-                2 -> {
-                    {
-                        DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
-                        CarHotspotFields(state)
-                        CarHotspotAutoSetting()
-                        ScanPauseSetting()
-                    }
-                }
-                else -> null
+        selected = 0,
+        description = stringResource(R.string.settings_wireless_mode_car_note),
+        detail = {
+            {
+                CarHotspotFields(state)
+                CarHotspotAutoSetting()
+                ScanPauseSetting()
             }
         },
-    ) { state.changeWirelessMode(it) }
+    ) { }
 }
 
 

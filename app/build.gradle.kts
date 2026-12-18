@@ -137,9 +137,9 @@ android {
         // 改回自动后变成 USAGE_MEDIA + CONTENT_TYPE_MUSIC，和车机自带音乐一字不差。
         // 427：设置页去掉整组「声音（实验）」——这一页在车上一点就崩溃（v426 起），
         // 而声音已经稳定、左右也自然平衡，不再需要页内的均衡/左补偿/声道调节；相关设置按默认跑。
-        // 428：有线对齐实测能连的 1.0.7 Lite——默认走用户态协议栈（不碰 VPN）、15 秒收尾看门狗、
-        // 等手机切换期间拔线超 5 秒提前结束、补 USB 网卡失败日志。
-        versionCode = 428
+        // 429：有线只保留用户态协议栈（不再建 TUN、不再要 VPN 授权，设置页去掉「有线连接方式」），
+        // 无线只保留车机自带热点（去掉应用开热点和 WiFi 直连），并开 R8 + 资源压缩减小包体。
+        versionCode = 429
         versionName = "0.3.8-merge027"
     }
 
@@ -162,8 +162,10 @@ android {
 
     buildTypes {
         release {
-            // 代码压缩等协议层稳定后再开；开之前要先补齐保留规则。
-            isMinifyEnabled = false
+            // 429 起开压缩：保留规则见 proguard-rules.pro（自研包整体 keep，裁依赖里没用到的部分）。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }

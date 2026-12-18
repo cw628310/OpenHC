@@ -61,7 +61,8 @@ class WirelessPreferences(context: Context) {
      * 优先 5 GHz。下一次无线连接生效（见 [usesWifiDirect]）。
      */
     var wifiDirect: Boolean
-        get() = prefs.getBoolean(KEY_WIFI_DIRECT, false)
+        // 429 起无线固定「车机自带热点」：WiFi 直连这条路已关闭，设置页不再提供。
+        get() = false
         set(value) = prefs.edit { putBoolean(KEY_WIFI_DIRECT, value) }
 
     /** 下一次无线连接真的走 WiFi 直连：选了直连（没选车机自带热点），而且系统支持（[wifiDirectSupported]）。 */
@@ -72,7 +73,8 @@ class WirelessPreferences(context: Context) {
      * 用车主填的热点名、密码和频段（[carHotspotSettings]）。和 [wifiDirect] 二选一，设置页保证只开一个。
      */
     var carHotspot: Boolean
-        get() = prefs.getBoolean(KEY_CAR_HOTSPOT, false)
+        // 429 起无线固定「车机自带热点」：不再由应用开本地热点（LocalOnlyHotspot）。
+        get() = true
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT, value) }
 
     /** 车机自带热点的名称（车主填的，原样）。 */
