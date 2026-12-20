@@ -41,6 +41,13 @@ class WiredSessionConfig(
      * 手机根本连不上，只能干等到手机自己放弃。见 [WiredSession] 的接管分支。
      */
     val resumePort: Int = 0,
+    /**
+     * 只连这一台手机（[UsbDeviceKey.of] 的身份：厂商号 + 序列号）；null = 不限制，谁来连谁。
+     *
+     * 车上多个 USB 口同时插着几部手机充电时用：没被选中的设备一律跳过，不发权限请求、不发 carInfo，
+     * 那个口就只充电。普通态和切成的 NCM 态都用同一个身份判断，所以选定后整条链路都只认它。
+     */
+    val onlyDeviceKey: String? = null,
 ) {
     /** 副本，调用方之后改原数组不影响会话。 */
     val carInfo: ByteArray = carInfo.copyOf()

@@ -102,6 +102,9 @@ class WiredSession(
 
     /** 发 carInfo 时已经存在的 USB 网卡设备，不是这次切过来的，不去碰。 */
     private var staleNcm: Set<String> = emptySet()
+
+    /** 「只连指定手机」下已经记过「只充电」日志的设备节点，避免每秒扫描刷屏。 */
+    private val skipped = mutableSetOf<String>()
     private var receiverRegistered = false
     private var vpnTunnel: VpnTunnel? = null
     private var usbLink: NcmUsbLink? = null
@@ -170,6 +173,9 @@ class WiredSession(
 
     /**
      * 按当前设备列表推进。插拔广播之外每秒也查一次：有的车机系统不发插入广播，或者广播在注册之前就发过了。
+     *
+     * 设了「只连指定手机」（[WiredSessionConfig.onlyDeviceKey]）时，其它设备在这里就被剔除：
+     * 不进任何分支、不请求权限、不发 carInfo，那个口只充电。
      */
     private fun scanDevices() {
         val usb = usbManager ?: return
@@ -180,10 +186,11 @@ class WiredSession(
         }
         when (phase) {
             Phase.WAIT_PHONE -> {
-                val normal = devices.firstOrNull { UsbDescriber.phoneMode(it) == PhoneUsbMode.NORMAL }
+                val candidates = devices.filter { eligible(it) }
+                val normal = candidates.firstOrNull { UsbDescriber.phoneMode(it) == PhoneUsbMode.NORMAL }
                 when {
                     normal != null -> beginPhonePermission(normal)
-                    devices.any { UsbDescriber.phoneMode(it) == PhoneUsbMode.USB_DEBUGGING } ->
+                    candidates.any { UsbDescriber.phoneMode(it) == PhoneUsbMode.USB_DEBUGGING } ->
                         setState(WiredState.UsbDebuggingOn)
                     else -> setState(WiredState.WaitingForPhone)
                 }
@@ -191,12 +198,22 @@ class WiredSession(
             Phase.PERMISSION_PHONE ->
                 if (devices.none { it.deviceName == target }) backToWaitPhone("授权前手机被拔掉")
             Phase.WAIT_NCM -> devices.firstOrNull {
-                it.deviceName !in staleNcm && UsbDescriber.phoneMode(it) == PhoneUsbMode.NCM
+                it.deviceName !in staleNcm && eligible(it) && UsbDescriber.phoneMode(it) == PhoneUsbMode.NCM
             }?.let { onNcmDevice(it) }
             Phase.PERMISSION_NCM, Phase.CONNECTED ->
                 if (devices.none { it.deviceName == target }) end(WiredEndReason.PHONE_UNPLUGGED)
             Phase.IDLE, Phase.ENDED -> Unit
         }
+    }
+
+    /** 这台设备是不是「只连指定手机」里选的那台；没设就都可以。被剔除的设备记一次日志，说明那个口只充电。 */
+    private fun eligible(device: UsbDevice): Boolean {
+        val only = config.onlyDeviceKey ?: return true
+        if (UsbDeviceKey.of(device) == only) return true
+        if (UsbDescriber.phoneMode(device) != PhoneUsbMode.NOT_A_PHONE && skipped.add(device.deviceName)) {
+            log("只连指定手机：跳过 ${UsbDescriber.summary(device)}（这个口只充电）")
+        }
+        return false
     }
 
     private fun beginPhonePermission(device: UsbDevice) {

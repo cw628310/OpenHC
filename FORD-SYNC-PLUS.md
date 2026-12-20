@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 431` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 432` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -193,3 +193,18 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 `WiredSession.scanDevices` 每秒读一次 `usb.deviceList` 只是**读系统设备列表**，不会对记录仪、U 盘、4G 模块
 发权限请求或打开设备。若车上仍出现「记录仪的 USB 被占用/被拉起」，那是车机系统或别的互联服务的行为，
 需要按现场现象（弹框内容、日志）再定位，不属于本应用的过滤范围。
+
+## 18. 432：只连指定手机，其它 USB 口只充电
+
+**需求**：车上几个 USB 口同时插着几部手机充电时，只让选定那台走数据，其它口提前剔除、只充电，
+不被发权限请求或 carInfo（那些手机不会被拉进 HiCar）。
+
+**实现**：
+- 设备身份 `UsbDeviceKey.of` = 厂商号 + 序列号。不能用产品号（切 NCM 后会变）或设备节点名（也会变）；
+  读不到序列号的手机锁不了，不出现在设置页列表里。
+- `WiredSessionConfig.onlyDeviceKey`（null = 不限制）；`WiredSession.scanDevices` 在 `WAIT_PHONE` 和
+  `WAIT_NCM` 两个候选分支都先过 `eligible()`：不是选定的设备直接跳过，普通态和切成的 NCM 态用同一身份判断。
+  被跳过的手机记一次日志「只连指定手机：跳过 …（这个口只充电）」，不刷屏。
+- 设置页「连接方式」组加「只连指定手机」选择行：默认「不限制」，列出当前插着的手机（要先插上才选得到），
+  已选的手机此刻没插时保留在选项里（显示「已记住的手机（现在没插）」），不会被冲掉。
+- 选的是**手机**不是口：同一台手机换口插照样认；要连另一台，回设置改选或选回「不限制」。
