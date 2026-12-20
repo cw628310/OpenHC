@@ -135,7 +135,7 @@
         <!-- 开机自动打开（设置里的开关启停它，默认停用）：开机广播只有系统能发。 -->
         <receiver
             android:name=".startup.BootStartReceiver"
-            android:enabled="false"
+            android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

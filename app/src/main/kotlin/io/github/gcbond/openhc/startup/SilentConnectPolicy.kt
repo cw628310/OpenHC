@@ -134,6 +134,9 @@ object SilentConnectPolicy {
             s.wirelessHold == AutoHold.READY -> SilentCheck.STANDBY
             s.wirelessHold == AutoHold.BLUETOOTH_OFF -> if (deadlineReached) SilentCheck.STANDBY else SilentCheck.PENDING
             s.wirelessHold == AutoHold.HOTSPOT_UNSUPPORTED -> SilentCheck.WIRED_INSTEAD
+            // 福特定制版：还没有能自动回连的手机不算「要车主看屏幕」——后台待命，不把界面拉出来。
+            // 首次配对要扫码时，车主自己打开应用即可；缺身份参数、缺权限这类真的走不下去的才打开界面。
+            s.wirelessHold == AutoHold.NO_KNOWN_PHONE || s.wirelessHold == AutoHold.NO_PAIRED_PHONE -> SilentCheck.STANDBY
             else -> SilentCheck.OPEN_UI
         }
         else -> SilentCheck.OPEN_UI

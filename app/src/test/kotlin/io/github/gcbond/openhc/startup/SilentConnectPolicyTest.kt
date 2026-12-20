@@ -106,9 +106,13 @@ class SilentConnectPolicyTest {
         // 车机开机时蓝牙常比应用晚：先接着看，到点就待命。
         assertEquals(SilentCheck.PENDING, SilentConnectPolicy.check(route, snapshot(hold = AutoHold.BLUETOOTH_OFF), deadlineReached = false))
         assertEquals(SilentCheck.STANDBY, SilentConnectPolicy.check(route, snapshot(hold = AutoHold.BLUETOOTH_OFF), deadlineReached = true))
+        // 还没有能自动回连的手机：后台待命，不打开界面（福特定制版：没检测到手机就不显示）。
+        for (hold in listOf(AutoHold.NO_KNOWN_PHONE, AutoHold.NO_PAIRED_PHONE)) {
+            assertEquals(SilentCheck.STANDBY, SilentConnectPolicy.check(route, snapshot(hold = hold), deadlineReached = false), "$hold")
+        }
         // 只有界面能补上的：打开界面，由首页说明。
         for (hold in listOf(
-            AutoHold.NO_KNOWN_PHONE, AutoHold.OVERLAY_MISSING, AutoHold.DISABLED, AutoHold.BLUETOOTH_ADDRESS_MISSING,
+            AutoHold.OVERLAY_MISSING, AutoHold.DISABLED, AutoHold.BLUETOOTH_ADDRESS_MISSING,
             AutoHold.PERMISSIONS_MISSING, AutoHold.IDENTITY_MISSING, AutoHold.START_FAILED,
         )) {
             assertEquals(SilentCheck.OPEN_UI, SilentConnectPolicy.check(route, snapshot(hold = hold), deadlineReached = false), "$hold")

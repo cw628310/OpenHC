@@ -20,8 +20,8 @@ import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.wireless.WirelessPermissions
 
 /**
- * 设置「开机自动打开 OpenHC」（默认关）的安卓接线。开关的状态就是开机广播接收器的启用状态，不另存：
- * 关着时接收器停用，开机时系统根本不会为它拉起进程。它下面的「开机静默连接」（默认关）另存一个值（[isSilent]），
+ * 设置「开机自动打开 OpenHC」（福特定制版默认开，清单里接收器默认启用）的安卓接线。开关的状态就是开机广播接收器的启用状态，不另存：
+ * 关着时接收器显式停用，开机时系统根本不会为它拉起进程。它下面的「开机静默连接」（默认开）另存一个值（[isSilent]），
  * 只在开机自动打开开着时起作用（[silentEffective]），接线见 SilentConnect.kt。
  *
  * 开着时能不能真打开，还要过车机系统的两道门（设置页给出说明和跳转）：
@@ -38,12 +38,12 @@ internal object BootStart {
         false
     }
 
-    /** 关 = 回到清单里的默认（停用）。立即生效。 */
+    /** 关 = 显式停用（清单里默认是启用，不能再靠「回到默认」来关）。立即生效。 */
     fun setEnabled(context: Context, enabled: Boolean) {
         val state = if (enabled) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } else {
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
         try {
             context.packageManager.setComponentEnabledSetting(receiver(context), state, PackageManager.DONT_KILL_APP)
@@ -69,13 +69,13 @@ internal object BootStart {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /**
-     * 「开机静默连接」这项功能放不放出来。还没在车上验证过，暂时收起：设置页不显示，以前打开过的也按关处理
-     * （存的值不动，以后放出来时照旧）。
+     * 「开机静默连接」这项功能放不放出来。福特 Sync+ 定制版放出来并默认打开：
+     * 开机只在后台等手机，不显示界面；投屏成功（或要输连接码、关 USB 调试）时才把界面带到前台。
      */
-    const val SILENT_AVAILABLE = false
+    const val SILENT_AVAILABLE = true
 
-    /** 设置「开机静默连接」（默认关，与开机自动打开分开存）。功能收起时一律为关（见 [SILENT_AVAILABLE]）。 */
-    fun isSilent(context: Context): Boolean = SILENT_AVAILABLE && prefs(context).getBoolean(KEY_SILENT, false)
+    /** 设置「开机静默连接」（默认开，与开机自动打开分开存）。功能收起时一律为关（见 [SILENT_AVAILABLE]）。 */
+    fun isSilent(context: Context): Boolean = SILENT_AVAILABLE && prefs(context).getBoolean(KEY_SILENT, true)
 
     fun setSilent(context: Context, silent: Boolean) {
         prefs(context).edit { putBoolean(KEY_SILENT, silent) }

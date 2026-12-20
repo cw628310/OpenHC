@@ -15,7 +15,7 @@ import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.platform.log.Log
 
 /**
- * 开机广播接收器（清单里默认停用，设置「开机自动打开 OpenHC」打开时才启用）。冷启动和熄火后再点火都走这里。
+ * 开机广播接收器（福特定制版清单里默认启用，设置「开机自动打开 OpenHC」关掉时才停用）。冷启动和熄火后再点火都走这里。
  *
  * 默认只打开界面，不起服务，连接要的前台服务由界面打开后发起（[BootLaunchWatch]）。
  * 设置「开机静默连接」开着时不打开界面，在后台起前台服务等待（[SilentBootWatch]），后台开始不了再改走打开界面。

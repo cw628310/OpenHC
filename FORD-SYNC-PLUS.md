@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 429` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 431` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -162,3 +162,34 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 3. **HiSight 能力表（两边都缺 5 项）**：都会回 `his_version` / `his_video_formats` / `his_device_type` / `his_uibc_capability`（另加 `his_feature`），都**不回** `his_extended_field`、`his_media_capability`、`his_player_controller_capability`、`his_presentation_url`、`hn_magic_audio_enabled`。所以两边都不支持「融合桌面」；HelloCar 作者也写明盲填有被手机拒绝协商的风险，需要先抓原生支持该功能的车机应答做模板——我们同样不要凭猜填。
 4. **音频通路（架构不同）**：HelloCar 走 HiSight 的 RTP/UDP 音频（ADTS/AAC），所以必须回 `his_audio_codecs: 1`；我们走 DMSDP 虚拟音频设备（PCM），不声明 HiSight 音频能力。这解释了两边音频症状形态不同（它偶发加速/杂音，我们单喇叭/音质变），但根都在车机的 DSP 通路上。
 5. **不建议移植**：Rust 协议核心、自研 HiChain（我们用官方 `com.huawei.authagent`，免 PIN 更稳）、UDP 音频（会丢掉 v425/v426 的均衡与声道修复），以及它 800×480 / 2 Mbps 的保守媒体参数。
+
+## 16. 431：默认开机后台自启、投屏成功才显示
+
+**需求**：开机后 OpenHC 只在后台等手机，不把界面显示出来；检测到手机并投屏成功后才出现画面；没手机时一直不显示。
+
+**实现**（这套「开机静默连接」上游本来就写好了，只是被 `SILENT_AVAILABLE = false` 收起，本版放出并默认打开）：
+
+- `BootStart.SILENT_AVAILABLE = true`，`isSilent` 默认开；清单里 `BootStartReceiver` 默认启用（原来默认停用），
+  所以「开机自动打开」装上就是开的；`setEnabled` 关闭时改写 `COMPONENT_ENABLED_STATE_DISABLED`
+  （否则清单默认启用后「回到默认」关不掉）。
+- 静默时走 `SilentBootWatch`：插着手机就在后台等有线；没插就无线后台待命。`ProjectionSurfacer`
+  在 `Phase.PROJECTING` / `WirelessPhase.PROJECTING`（或要输连接码、要关 USB 调试）时才把界面带到前台。
+- `SilentConnectPolicy.check`：`NO_KNOWN_PHONE` / `NO_PAIRED_PHONE`（还没有能自动回连的手机）改为 **STANDBY**，
+  不再打开界面——「没检测到手机就不显示」。缺身份参数、缺权限、缺悬浮窗这些真走不下去的仍打开界面让车主处理。
+- `WirelessController.surfaceUi`：静默模式下回连前**不再提前带界面**（v429 起走车机自带热点，
+  不再需要「界面在前台才能开热点」），等投屏成功由 `ProjectionSurfacer` 带出。
+
+**注意**：安卓 10 起后台打开界面要悬浮窗权限，后台起前台服务/通知也要对应权限；车机系统的自启动管理要放行。
+首次用一台**从没配对过**的手机时，需要自己打开应用扫码（后台不会主动拉界面）。
+
+## 17. USB 设备过滤的现状（行车记录仪等不会被碰）
+
+有线链路的候选设备两层过滤，本来就不是「见 USB 设备就上」：
+
+1. 清单 `res/xml/usb_device_filter.xml`：只列华为（0x12D1）/荣耀（0x339B）的几种产品号，其他设备不会拉起应用；
+2. 运行时 `UsbDescriber.phoneMode` → `HuaweiPhone.classify`：非华为/荣耀厂商一律 `NOT_A_PHONE`；
+   普通态还要求产品号在白名单，NCM 态要求确实有 CDC NCM 控制口 + CDC 数据口。
+
+`WiredSession.scanDevices` 每秒读一次 `usb.deviceList` 只是**读系统设备列表**，不会对记录仪、U 盘、4G 模块
+发权限请求或打开设备。若车上仍出现「记录仪的 USB 被占用/被拉起」，那是车机系统或别的互联服务的行为，
+需要按现场现象（弹框内容、日志）再定位，不属于本应用的过滤范围。

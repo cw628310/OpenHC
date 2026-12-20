@@ -884,6 +884,12 @@ class WirelessController(
      */
     private fun surfaceUi(why: String): Boolean {
         if (uiVisible()) return false
+        // 静默模式（开机后台等待）不提前带界面：现在走车机自带热点，不再需要界面在前台来开热点；
+        // 投屏成功（或要输连接码）时由 ProjectionSurfacer 把界面带出来。没检测到手机时界面一直不出来。
+        if (BootStart.silentEffective(app)) {
+            Log.i(TAG, "静默模式：回连前不打开界面，等投屏成功再显示（$why）")
+            return false
+        }
         Log.i(
             TAG,
             "车机主动回连：界面不在前台，先带到前台（$why）" + if (overlayGranted()) "" else "；没有悬浮窗权限，多半被系统拦下",
