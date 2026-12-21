@@ -9,7 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.UsbAutoConnect
-import io.github.gcbond.openhc.settings.UsbDeviceLock
+import io.github.gcbond.openhc.settings.UsbBlockList
 
 /** 「连接方式」组里的一行：插线时不再弹窗（含插线就连），默认关，立即生效。机制见 [UsbAutoConnect]。 */
 @Composable
@@ -26,38 +26,43 @@ internal fun UsbAutoConnectSettingsSection() {
         // 以系统里的实际状态为准（切换失败时开关弹回去）。
         enabled = UsbAutoConnect.isEnabled(context)
     }
-    UsbDeviceLockRow()
+    UsbBlockListRows()
 }
 
 /**
- * 「只连指定手机」：选定后有线只认这一台，其它插着充电的设备直接跳过（只充电）。
- * 列表列的是这一刻插着的手机，所以选之前要把手机插上；已选的手机此刻没插时也保留在选项里，不会被冲掉。
+ * 「剔除的手机（只充电）」：把不连的那几台插上后逐台打开开关，有线对它们一律跳过，剩下的手机正常连。
+ * 列表列的是这一刻插着的手机（所以要选哪台先插哪台）；已剔除但没插的也列出来，随时能取消。
  */
 @Composable
-private fun UsbDeviceLockRow() {
+private fun UsbBlockListRows() {
     val context = LocalContext.current
-    val lock = remember(context) { UsbDeviceLock(context) }
-    var locked by remember(context) { mutableStateOf(lock.key) }
-    // 进页面时列一次当前插着的手机；读不到序列号的手机锁不了，不在列表里。
-    val phones = remember(context) { UsbDeviceLock.phones(context) }
-    val keys = mutableListOf<String?>(null)
-    val names = mutableListOf(context.getString(R.string.settings_usb_only_phone_none))
+    val list = remember(context) { UsbBlockList(context) }
+    var blocked by remember(context) { mutableStateOf(list.blocked) }
+    val phones = remember(context) { UsbBlockList.phones(context) }
+    RowTitle(stringResource(R.string.settings_usb_block_title))
+    RowDescription(stringResource(R.string.settings_usb_block_summary))
     phones.forEach { (key, label) ->
-        keys.add(key)
-        names.add(label)
+        SwitchRow(
+            title = label,
+            summary = stringResource(if (blocked.containsKey(key)) R.string.settings_usb_block_on else R.string.settings_usb_block_off),
+            checked = blocked.containsKey(key),
+        ) { checked ->
+            list.setBlocked(key, label, checked)
+            blocked = list.blocked
+        }
     }
-    if (locked != null && locked !in keys) {
-        keys.add(locked)
-        names.add(lock.label ?: context.getString(R.string.settings_usb_only_phone_absent))
+    // 已剔除、此刻没插的：也得能取消，不然拔了的手机永远恢复不了。
+    blocked.filterKeys { key -> phones.none { it.first == key } }.forEach { (key, label) ->
+        SwitchRow(
+            title = label,
+            summary = stringResource(R.string.settings_usb_block_absent),
+            checked = true,
+        ) { checked ->
+            list.setBlocked(key, label, checked)
+            blocked = list.blocked
+        }
     }
-    ChoiceRow(
-        title = stringResource(R.string.settings_usb_only_phone),
-        summary = stringResource(R.string.settings_usb_only_phone_summary),
-        options = names,
-        selected = keys.indexOf(locked).coerceAtLeast(0),
-    ) { index ->
-        val key = keys[index]
-        lock.set(key, if (key == null) null else names[index])
-        locked = key
+    if (phones.isEmpty() && blocked.isEmpty()) {
+        RowNote(stringResource(R.string.settings_usb_block_empty), warn = false)
     }
 }

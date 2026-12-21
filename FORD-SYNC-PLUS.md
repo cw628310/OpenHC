@@ -3,7 +3,7 @@
 本仓库是基于 [OpenHC](https://github.com/LinkeZhang/OpenHC) 的衍生版本，面向**福特 Sync+ 车机改装安卓主板**的环境维护。
 上游只在自己的比亚迪车机上验证；福特 Sync+ 换主板后的蓝牙、热点、音频焦点行为与上游不同，因此这里单独记录本定制版的改动与验证情况。
 
-- 版本：`versionCode 432` / `versionName 0.3.8-merge027`
+- 版本：`versionCode 433` / `versionName 0.3.8-merge027`
 - 包名：`io.github.gcbond.openhc`（与上游一致）
 - 签名：可选**平台签名**（随车机 BSP 提供的 `platform.pk8` / `platform.x509.pem`，用于装进 `/system/priv-app`）或测试签名 `hicarlab-test`。两种签名**不能互相覆盖**：换签名前要先卸载旧版；签名不变时可直接覆盖升级
 - 基础：OpenHC 0.3.6（415）+ 0.2.7 定制逻辑 + 上游 0.3.7/0.3.8（416~418）+ android4 分支 324 的部分修复
@@ -208,3 +208,13 @@ OpenHC（uid 10080）      ：usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN
 - 设置页「连接方式」组加「只连指定手机」选择行：默认「不限制」，列出当前插着的手机（要先插上才选得到），
   已选的手机此刻没插时保留在选项里（显示「已记住的手机（现在没插）」），不会被冲掉。
 - 选的是**手机**不是口：同一台手机换口插照样认；要连另一台，回设置改选或选回「不限制」。
+
+### 18.1 433：剔除名单改为多选黑名单（按用户用法调整）
+
+v432 的「只连指定手机」单选白名单改成「**剔除的手机（只充电）**」多选黑名单：
+把不连的几台插上、逐台打开开关剔除，剩下那台正常连接，不用记住「要连哪台」。
+
+- `WiredSessionConfig.onlyDeviceKey` → `blockedDeviceKeys: Set<String>`；
+- 设置 `UsbBlockList`（SharedPreferences `openhc-usb-block`，每台一条 `dev:<key>` = 显示名）；
+- 设置页每台手机一个开关：当前插着的 + 已剔除但没插的（可取消，否则拔了的手机永远恢复不了）；
+- 剔除日志：`已剔除：<设备>（这个口只充电）`。

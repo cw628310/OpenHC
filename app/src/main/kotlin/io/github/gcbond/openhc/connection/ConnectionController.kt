@@ -46,7 +46,7 @@ import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.VideoPreferences
 import io.github.gcbond.openhc.settings.WiredRoute
-import io.github.gcbond.openhc.settings.UsbDeviceLock
+import io.github.gcbond.openhc.settings.UsbBlockList
 import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -623,8 +623,8 @@ class ConnectionController(context: Context) {
                 WiredSessionConfig.NetworkMode.VPN_TUN
             },
             timeouts = WiredTimeouts(permissionGraceMs = current.permissionGraceMs),
-            // 设了「只连指定手机」就只认它：其它插着充电的设备在有线扫描里直接被剔除。
-            onlyDeviceKey = UsbDeviceLock(app).key,
+            // 剔除名单里的手机（可能多台）在有线扫描里直接被剔除：那些口只充电，剩下的手机正常连。
+            blockedDeviceKeys = UsbBlockList(app).keys,
             vpnSessionName = VPN_SESSION_NAME,
             vpnConfigureIntent = AppIntents.openApp(app),
         )
