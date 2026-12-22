@@ -158,6 +158,9 @@ internal class AudioOutput(
 
     /** 一路一个播放器：键是（数据会话、SSRC、通道）。 */
     private val streams = LinkedHashMap<StreamKey, Stream>()
+
+    /** 已经记过「分流时媒体锁定不搬音轨」日志的路，每路只记一次，免得按包刷屏。 */
+    private val mediaRouteLocked = HashSet<StreamKey>()
     /** 已经报过「放不了」的格式（会话 + 采样参数），只用来避免日志刷屏，不再用来禁整个会话。 */
     private val unsupportedLogged = HashSet<String>()
 
@@ -779,6 +782,22 @@ internal class AudioOutput(
             // 我们自己的 lane 判定已经在上面做过平滑，命中时直接采用，不让 usage==0 把它粘回旧声道。
             val route = if (heuristic) {
                 judged
+            } else if (prefs.multiBus && sameEncoding && sameFormat &&
+                existing.key.route == AudioRoute.MEDIA && judged != AudioRoute.MEDIA
+            ) {
+                // 福特定制：手机在分流时，媒体这一路的用途不跟着手机的标志搬。
+                // 实测（12-21 通话中）：手机把放音乐的第 8 路标成「提示与语音」，
+                // 于是「媒体 → 提示与语音」重建播放器、挂断又建回来，音乐被在 music_out 和语音线程之间
+                // 搬了一次，听感就是喇叭/音质突然变。分流时导航、通话本来就有自己的路，
+                // 不需要靠改媒体这一路的用途来出声；格式或编码真变了仍然按上面的判断重建。
+                if (mediaRouteLocked.add(laneKey)) {
+                    Log.i(
+                        TAG,
+                        "[$attemptId] 第 ${packet.lane + 1} 路 手机把用途改成 ${judged.label}，" +
+                            "分流时媒体锁定不搬音轨（仍按媒体放）",
+                    )
+                }
+                AudioRoute.MEDIA
             } else {
                 LaneRouteStickiness.route(
                     currentRoute = existing.key.route,
