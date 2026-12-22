@@ -817,6 +817,22 @@ internal class AudioOutput(
             stale += existing
         }
         val encoding = encodingOf(packet.codec)
+        // 数据连接开始送之后，控制连接那一个（源 0）如果还挂着就关掉：它在数据连接建立前只送了开头几包就停了，
+        // 来不及被 ControlAudioSupersede 命中（那条只在控制连接的数据包到达时触发），于是留下一条没喂过数据、
+        // 也没人关的媒体音轨。它攒着旧声音，以后再收到包就会晚一秒多放一遍。
+        if (!info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) {
+            val lingering = streams.values.filter {
+                it.key.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID) && it.key.route == judged
+            }
+            for (old in lingering) {
+                streams.remove(old.key)
+                stale += old
+                Log.i(
+                    TAG,
+                    "[$attemptId] 关播放器：${old.key.route.label}（${AudioStreamInfo.CONTROL_SESSION_ID}），数据连接接管",
+                )
+            }
+        }
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
         }
