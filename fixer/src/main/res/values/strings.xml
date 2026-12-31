@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">车机热点修复</string>
+    <string name="title">车机热点修复</string>
+    <string name="subtitle">安卓 8/9 车机热点打不开（hostapd 启动链被固件改坏）时用。修复内容：hostapd 的 SELinux 标签、init 服务行、SELinux 状态、热点 socket 目录。需要 root，或者车机开着「网络 ADB」（127.0.0.1:5555）并由本应用授权。</string>
+    <string name="action_fix">开始修复</string>
+    <string name="action_clear">清空日志</string>
+    <string name="status_idle">点「开始修复」</string>
+    <string name="status_running">正在修复……</string>
+    <string name="status_healthy">启动链正常，可以直接开热点试试</string>
+    <string name="status_fixed">已修复，请重启车机后再开热点</string>
+    <string name="status_failed">没能修复，看下面的原因</string>
+    <string name="status_no_root">拿不到 root，也没有可用的本机网络 ADB</string>
+    <string name="footer">脚本不会自己开热点：修完由系统热点开关去拉 hostapd。改了 init 服务行时必须重启车机才生效。</string>
+</resources>
