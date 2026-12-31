@@ -41,6 +41,12 @@ internal class WirelessSettingsState(context: Context) {
 
     var wiredOnly by mutableStateOf(prefs.wiredOnly)
         private set
+    var preferWired by mutableStateOf(prefs.preferWired)
+        private set
+    var lanMode by mutableStateOf(prefs.lanMode)
+        private set
+    var carHotspotFallback by mutableStateOf(prefs.carHotspotFallback2G)
+        private set
     var autoConnectMode by mutableStateOf(prefs.autoConnectMode)
         private set
     /** 「自动」这张卡显示这次会走哪条路：车机能不能发 BLE 广播。 */
@@ -100,6 +106,24 @@ internal class WirelessSettingsState(context: Context) {
     fun changeQuickConnect(value: Boolean) {
         quickConnect = value
         prefs.quickConnect = value
+    }
+
+    /** 有线优先 / 无线优先：下一次无线连接开始时读，立即生效（自动连接手机也按它判断）。 */
+    fun changePreferWired(value: Boolean) {
+        preferWired = value
+        prefs.preferWired = value
+    }
+
+    /** 同一局域网：下一次无线连接开始时读。 */
+    fun changeLanMode(value: Boolean) {
+        lanMode = value
+        prefs.lanMode = value
+    }
+
+    /** 频段兜底：下一次无线连接没连成时用它决定要不要改到 2.4 GHz。 */
+    fun changeCarHotspotFallback(value: Boolean) {
+        carHotspotFallback = value
+        prefs.carHotspotFallback2G = value
     }
 
 }
@@ -176,8 +200,27 @@ internal fun QuickConnectSetting(state: WirelessSettingsState) {
 }
 
 /**
+ * 优先连接：有线、无线都能连时先走哪个（默认有线优先）。
+ *
+ * 有线优先时插着数据线就不开始无线；换成无线优先，插着线也照常走无线（自动连接手机也不因为有线正连着而跳过）。
+ */
+@Composable
+internal fun PreferWiredSetting(state: WirelessSettingsState) {
+    SwitchRow(
+        title = stringResource(R.string.settings_wireless_prefer_wired),
+        summary = stringResource(R.string.settings_wireless_prefer_wired_summary),
+        checked = state.preferWired,
+        description = stringResource(R.string.settings_wireless_prefer_wired_hint),
+        onCheckedChange = state::changePreferWired,
+    )
+}
+
+/**
  * 无线方式固定「车机自带热点」（429 起）：本分支不再提供「车机开热点（LocalOnlyHotspot）」和「WiFi 直连」，
  * 这一行只展示方式并展开热点名/密码/频段设置。偏好读取已在 WirelessPreferences 里钉死。
+ *
+ * 「同一局域网」开着时不做热点，用车主填的密码 + 车机当前连着的 Wi-Fi 拼连接串（见 LanNetwork）；
+ * 这时热点名那一栏不用填，「频段」也不起作用（频率从当前连接里读）。
  */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
@@ -191,12 +234,40 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
         description = stringResource(R.string.settings_wireless_mode_car_note),
         detail = {
             {
+                LanModeSetting(state)
                 CarHotspotFields(state)
+                CarHotspotFallbackSetting(state)
                 CarHotspotAutoSetting()
                 ScanPauseSetting()
             }
         },
     ) { }
+}
+
+/** 「同一局域网」开关：车机先连上手机的热点（或同一个路由器），OpenHC 不再开热点。 */
+@Composable
+private fun LanModeSetting(state: WirelessSettingsState) {
+    SwitchRow(
+        title = stringResource(R.string.settings_wireless_lan),
+        summary = stringResource(R.string.settings_wireless_lan_summary),
+        checked = state.lanMode,
+        description = stringResource(R.string.settings_wireless_lan_hint),
+        note = if (state.lanMode) stringResource(R.string.settings_wireless_lan_note) else null,
+        onCheckedChange = state::changeLanMode,
+    )
+}
+
+/** 频段兜底：5 GHz 没连成时自动改用 2.4 GHz 再试一次（只往下兜）。 */
+@Composable
+private fun CarHotspotFallbackSetting(state: WirelessSettingsState) {
+    SwitchRow(
+        title = stringResource(R.string.settings_car_hotspot_fallback),
+        summary = stringResource(R.string.settings_car_hotspot_fallback_summary),
+        checked = state.carHotspotFallback,
+        description = stringResource(R.string.settings_car_hotspot_fallback_hint),
+        enabled = !state.lanMode,
+        onCheckedChange = state::changeCarHotspotFallback,
+    )
 }
 
 

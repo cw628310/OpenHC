@@ -16,6 +16,13 @@
     <string name="settings_car_hotspot_password">车机热点密码</string>
     <string name="settings_car_hotspot_band">车机热点频段</string>
     <string name="settings_car_hotspot_band_hint">按车机热点设置里选的频段填。不知道就先选 5 GHz，连不上再换 2.4 GHz。</string>
+    <string name="settings_wireless_lan">用现有 Wi-Fi（同一局域网）</string>
+    <string name="settings_wireless_lan_summary">车机先连上手机的热点或同一个路由器，OpenHC 不再开热点</string>
+    <string name="settings_wireless_lan_note">现在用的是同一局域网：上面的热点名不用填，密码要填这个 Wi-Fi 的密码，频段不起作用（频率从车机当前连接里读）。</string>
+    <string name="settings_wireless_lan_hint">先在车机设置里连上手机的热点（或手机也在的那个路由器），再在这里填它的密码。大多数车机开热点会断开车机自己的 Wi-Fi，这个模式不开热点、连线也不断；手机本来就在这个网络上，不用再加入一次。下次无线连接生效。</string>
+    <string name="settings_car_hotspot_fallback">频段兜底</string>
+    <string name="settings_car_hotspot_fallback_summary">5 GHz 没连成时自动改用 2.4 GHz 再试</string>
+    <string name="settings_car_hotspot_fallback_hint">普通应用读不到车机热点实际开在哪个信道，报给手机的频率是推测值。车机其实开在 2.4 GHz 而这里选的是 5 GHz 时，手机按 5 GHz 找网，怎么都连不上、界面一直停在「等扫码」。打开这项，那种情况下一次没连成会自动把频段改成 2.4 GHz（只往下兜，不会自己切回 5 GHz）。</string>
     <string name="settings_car_hotspot_missing">热点名和密码都要填。</string>
     <string name="settings_wireless_mode_hint">车机开热点：手机连车机开的热点，车机原来连的 WiFi 会断开。5 GHz 直连：车机和手机直接连，车机原来的 WiFi 不用断开。车机自带热点：用车机系统设置里开的热点。下次无线连接生效。</string>
     <string name="settings_wireless_mode_direct_note">车机 WiFi 要开着，连不连网络都行。连不上就换回「车机开热点」。</string>

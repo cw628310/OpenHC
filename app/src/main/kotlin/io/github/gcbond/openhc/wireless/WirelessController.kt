@@ -47,6 +47,7 @@ import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.platform.wifi.CarHotspot
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSwitch
+import io.github.gcbond.openhc.platform.wifi.LanNetwork
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotOwner
 import io.github.gcbond.openhc.platform.wifi.MacText
 import io.github.gcbond.openhc.platform.wifi.WifiDirectGroupOwner
@@ -492,7 +493,10 @@ class WirelessController(
         scanPause?.recover("开始无线连接")
         carHotspotAuto?.recover("开始无线连接")
         if (wirelessPrefs.wiredOnly) return blocked(kind, WirelessNotice.WiredOnly, AutoHold.WIRED_ONLY)
-        if (wiredActive()) return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
+        // 有线优先（默认）：有线正用着就让无线等着。设置里改成「无线优先」后照常开始，两条路各连各的。
+        if (wirelessPrefs.preferWired && wiredActive()) {
+            return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
+        }
         // 本地热点安卓 8.0 起才有，更早的车机用不了无线。不要求车机 WiFi 开着：开热点时单射频车机自己的 WiFi 本来就会断。
         if (!WirelessNetworkPlan.hotspotSupported(Build.VERSION.SDK_INT)) {
             return blocked(kind, WirelessNotice.HotspotUnsupported, AutoHold.HOTSPOT_UNSUPPORTED)
@@ -540,6 +544,7 @@ class WirelessController(
                 io.github.gcbond.openhc.connection.ResolutionChoice.Auto,
                 settings.fps,
                 settings.uiScalePercent,
+                settings.resolutionPercent,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
@@ -573,17 +578,23 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed(FOREGROUND_FAILED), AutoHold.FOREGROUND_UNAVAILABLE)
         }
 
-        val carHotspot = wirelessPrefs.carHotspotSettings()
-        if (wirelessPrefs.carHotspot && carHotspot == null) {
+        // 「同一局域网」：不做热点，用车主填的口令 + 车机当前连着的 Wi-Fi 拼连接串（见 [LanNetwork]）。
+        val lan = wirelessPrefs.lanMode
+        val lanPassphrase = if (lan) wirelessPrefs.carHotspotPassword else null
+        if (lan && !isWpa2Passphrase(lanPassphrase.orEmpty())) {
+            return blocked(kind, WirelessNotice.StartFailed(LAN_PASSPHRASE_MISSING), AutoHold.START_FAILED)
+        }
+        val carHotspot = if (lan) null else wirelessPrefs.carHotspotSettings()
+        if (wirelessPrefs.carHotspot && carHotspot == null && !lan) {
             return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
         }
         cancelAutoRetry()
-        val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
+        val directGroup = carHotspot == null && !lan && wirelessPrefs.usesWifiDirect
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial,
+            carHotspot, carHotspotAutoOpen, dial, lanPassphrase,
         )
         attempt = current
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
@@ -600,7 +611,12 @@ class WirelessController(
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址 $address（来源 ${bluetooth.source}），deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
-                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { carHotspot != null -> "车机自带热点（$carHotspot${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
+                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when {
+                    lan -> "同一局域网（车机当前连着的 Wi-Fi）"
+                    carHotspot != null -> "车机自带热点（$carHotspot${if (carHotspotAutoOpen) "，自动打开" else ""}）"
+                    directGroup -> "WiFi 直连组"
+                    else -> "本地热点"
+                }}，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
@@ -719,7 +735,7 @@ class WirelessController(
             Log.i(TAG, "还没有用无线连成功过的手机，不进入等待（$why）")
             return
         }
-        if (wiredActive()) {
+        if (wirelessPrefs.preferWired && wiredActive()) {
             Log.i(TAG, "有线连接在进行，不进入等待（$why）")
             return
         }
@@ -1048,6 +1064,8 @@ class WirelessController(
         val carHotspotAutoOpen: Boolean = false,
         /** 扫码等待时同时由车机去拨的手机（[Kind.MANUAL] 点「开始」时），其他为 null。 */
         val dial: ReconnectTarget? = null,
+        /** 「同一局域网」：不为 null 时不做热点，用这个口令 + 车机当前连着的 Wi-Fi 拼连接串（见 [LanNetwork]）。 */
+        val lanPassphrase: String? = null,
     ) {
         /** 投屏开始过。 */
         var projected = false
@@ -1097,8 +1115,12 @@ class WirelessController(
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
+                val lan = lanPassphrase
                 val car = carHotspot
-                if (car != null) {
+                if (lan != null) {
+                    // 同一局域网：车机本来就是那个网络上的终端，不开热点、也不排「恢复车机 WiFi」。
+                    LanNetwork(app, lan, events) { Log.i(TAG, "[$id] 局域网：$it") }
+                } else if (car != null) {
                     // 车机自带热点是车主开的：不开本地热点，也不排「恢复车机 WiFi」。
                     CarHotspot(app, car, events, if (carHotspotAutoOpen) hotspotSwitch(id) else null) {
                         Log.i(TAG, "[$id] 车机热点：$it")
@@ -1385,6 +1407,11 @@ class WirelessController(
         // 热点跟着连接走：连接结束就关、复查车机 WiFi（见 [syncHotspotStandby]）。不再自动回到等待。
         lastEndByUser = current.stopReason == StopReason.USER
         current.phoneAddress?.let { triggers.onSessionEnded(it, current.projected, stoppedByUser = lastEndByUser) }
+        // 频段兜底：用车机自带热点、首选 5 GHz，这次手机始终没进来投屏、也不是车主点停止，就把频段改成 2.4 GHz
+        // 再试（下面立刻重开的扫码等待也用新频段）。只往下兜，不会自己切回 5 GHz，车主改设置才切回。
+        if (!current.projected && current.stopReason == null && current.carHotspot != null && wirelessPrefs.fallBackTo2G()) {
+            Log.i(TAG, "第 ${current.id} 次无线连接没连成：按「频段兜底」把车机热点频段改成 2.4 GHz，下次连接用它")
+        }
         if (current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive()) {
             Log.i(TAG, "无线连接结束，让有线回到等插线（之前为无线让出来的）")
             resumeWiredWaiting()
@@ -1433,6 +1460,10 @@ class WirelessController(
     }
 
     // ---------------------------------------------------------------- 工具
+
+    /** 能不能当连接串里的 WPA2 口令：8～63 个可打印 ASCII，或 64 位十六进制（协议要求，见 WifiConnectionInfo）。 */
+    private fun isWpa2Passphrase(text: String): Boolean =
+        (text.length in 8..63 && text.all { it in ' '..'~' }) || (text.length == 64 && text.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })
 
     private fun apply(signal: WirelessSignal) {
         val before = mutableState.value
@@ -1485,6 +1516,9 @@ class WirelessController(
     private companion object {
         /** 选了车机自带热点却没填名称密码。 */
         const val CAR_HOTSPOT_MISSING = "无线方式选了「车机自带热点」，但还没在设置里填热点名和密码"
+
+        /** 选了「同一局域网」却没填那个 Wi-Fi 的密码（连接串里必须带 WPA2 口令）。 */
+        const val LAN_PASSPHRASE_MISSING = "无线方式选了「同一局域网」，但还没在设置里填这个 Wi-Fi 的密码（8～63 个字符）"
 
         /** 同一台手机两次车机主动回连之间至少隔这么久。 */
         const val RECONNECT_COOLDOWN_MS = 60_000L

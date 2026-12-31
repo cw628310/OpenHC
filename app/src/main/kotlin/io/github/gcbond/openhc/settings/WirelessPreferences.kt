@@ -21,6 +21,45 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_WIRED_ONLY, value) }
 
     /**
+     * 有线、无线都能连时先走哪个（默认 [true] 有线优先）。
+     *
+     * 关掉就是「无线优先」：插着数据线的时候也照常开始无线连接、自动连接手机也不因为有线正连着而跳过。
+     * 平时保持有线优先：有线带宽稳定、不断流，无线的热点和频段还有一堆车机差异。
+     */
+    var preferWired: Boolean
+        get() = prefs.getBoolean(KEY_PREFER_WIRED, true)
+        set(value) = prefs.edit { putBoolean(KEY_PREFER_WIRED, value) }
+
+    /**
+     * 「同一局域网」模式（默认关）：车机已经连着车主给的 Wi-Fi（常见的是手机自己开的热点），不再开热点、也不等车机自带热点。
+     *
+     * 连接串里照样要带网络名、BSSID、频率和一个 WPA2 口令，前三个从车机当前连着的 Wi-Fi 读
+     * （[io.github.gcbond.openhc.platform.wifi.LanNetwork]），口令用设置里填的那一个（[carHotspotPassword]）。
+     */
+    var lanMode: Boolean
+        get() = prefs.getBoolean(KEY_LAN_MODE, false)
+        set(value) = prefs.edit { putBoolean(KEY_LAN_MODE, value) }
+
+    /**
+     * 频段兜底（默认开）：用车机自带热点、首选 5 GHz，这次连接却没连成（手机始终没进来投屏，也不是车主点停止）时，
+     * 自动把频段改成 2.4 GHz 再试。只往下兜一次，不会自己切回 5 GHz——车主改设置才切回。
+     *
+     * 为什么需要它：普通应用读不到热点实际开在哪个信道，报给手机的频率是推测值（见
+     * [io.github.gcbond.openhc.platform.wifi.LocalHotspotRules.estimateFrequency]）。车机实际把热点开在了 2.4 GHz
+     * 而设置里写的是 5 GHz 时，手机按 5 GHz 的信道找网，怎么都连不上，界面一直停在「等扫码」。
+     */
+    var carHotspotFallback2G: Boolean
+        get() = prefs.getBoolean(KEY_CAR_HOTSPOT_FALLBACK, true)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_FALLBACK, value) }
+
+    /** 这次没连成、兜底又开着、当前首选是 5 GHz：把频段改成 2.4 GHz。返回是否真的改了（日志用）。 */
+    fun fallBackTo2G(): Boolean {
+        if (!carHotspotFallback2G || !carHotspotFiveGhz) return false
+        carHotspotFiveGhz = false
+        return true
+    }
+
+    /**
      * 自动连接手机的模式（默认 [AutoConnectMode.CLIENT]：车机客户端模式，即快速回连）。
      *
      * - 车机客户端模式：应用启动、回到前台时，车机主动去拨用无线连成功过的手机（[knownPhones]）；
@@ -181,6 +220,9 @@ class WirelessPreferences(context: Context) {
 
         private const val FILE = "openhc-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
+        private const val KEY_PREFER_WIRED = "prefer_wired"
+        private const val KEY_LAN_MODE = "lan_mode"
+        private const val KEY_CAR_HOTSPOT_FALLBACK = "car_hotspot_fallback_2g"
         private const val KEY_QUICK_CONNECT = "quick_connect"
         private const val KEY_WIFI_DIRECT = "wifi_direct"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"

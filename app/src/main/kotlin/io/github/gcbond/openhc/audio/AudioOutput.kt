@@ -67,6 +67,19 @@ internal class AudioOutput(
     private val midMb = prefs.midDb * 100
     private val trebleMb = prefs.trebleDb * 100
 
+    /** 导航那一路的整路增益（设置里「导航增益」，1.0 = 原样）：只在车机侧抬电平，不动车机的音量档。 */
+    private val navigationGain: Float = prefs.navigationGainFactor
+
+    /** 通话时对方声音的倍数（设置里「对方声音压低」，1.0 = 原样）：只压这一路，麦克风送出去的音量不变。 */
+    private val callGain: Float = prefs.callAttenuationFactor
+
+    /** 这一路的整路增益：导航（含语音助手播报）抬高，通话压小，其余原样。 */
+    private fun gainFor(usage: AudioUsage): Float = when (usage) {
+        AudioUsage.NAVIGATION, AudioUsage.ASSISTANT -> navigationGain
+        AudioUsage.CALL -> callGain
+        else -> 1f
+    }
+
     /**
      * 播视频时的音乐参数：**中等厚度**，兼顾音画同步和不断音。
      *
@@ -91,6 +104,7 @@ internal class AudioOutput(
             lowLatency = false,
             mediaStream = it.mediaStream,
             navigationStream = it.navigationStream,
+            callStream = it.callStream,
         )
     }
 
@@ -106,6 +120,7 @@ internal class AudioOutput(
         lowLatency = false,
         mediaStream = tuning.mediaStream,
         navigationStream = tuning.navigationStream,
+        callStream = tuning.callStream,
     )
 
     /** 导航是短句，使用比音乐短、比默认厚的独立缓冲。 */
@@ -120,6 +135,7 @@ internal class AudioOutput(
         lowLatency = false,
         mediaStream = tuning.mediaStream,
         navigationStream = tuning.navigationStream,
+        callStream = tuning.callStream,
     )
 
     /** lane 稳定判定：multiBus 关时，所有包都可能报 MEDIA，只能靠收包时序区分音乐和导航。 */
@@ -856,7 +872,7 @@ internal class AudioOutput(
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS)
             else -> tuning
         }
-        stream.player = AudioPlayer(format, stream, chosen, usage, leftGain, bassMb, midMb, trebleMb)
+        stream.player = AudioPlayer(format, stream, chosen, usage, leftGain, bassMb, midMb, trebleMb, gainFor(usage))
         volumes[usage]?.let { stream.player.setVolume(it) }
         streams[laneKey] = stream
         Log.i(
@@ -864,7 +880,13 @@ internal class AudioOutput(
             "[$attemptId] 建播放器：${stream.label()}，$format，音轨用途 ${usage.label}" +
                 "（按载荷判断是 ${packet.codec.label}，声明的是 ${info.codec.label}）；${stream.player.tuning}" +
                 (if (leftGain != 1f) "；左声道补偿 ${(leftGain * 100).toInt()}%" else "") +
-                (if (bassMb != 0 || midMb != 0 || trebleMb != 0) "；均衡 低${prefs.bassDb}dB/中${prefs.midDb}dB/高${prefs.trebleDb}dB" else ""),
+                (if (bassMb != 0 || midMb != 0 || trebleMb != 0) "；均衡 低${prefs.bassDb}dB/中${prefs.midDb}dB/高${prefs.trebleDb}dB" else "") +
+                when {
+                    usage == AudioUsage.NAVIGATION || usage == AudioUsage.ASSISTANT ->
+                        if (navigationGain != 1f) "；导航增益 +${prefs.navigationGainDb}dB" else ""
+                    usage == AudioUsage.CALL -> if (callGain != 1f) "；对方声音压低 ${prefs.callAttenuationDb}dB" else ""
+                    else -> ""
+                },
         )
         return stream
     }

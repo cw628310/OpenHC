@@ -121,6 +121,38 @@ class AudioPreferences(context: Context) {
         get() = AudioStreamChoice.normalize(prefs.getInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.AUTO))
         set(value) = prefs.edit { putInt(KEY_NAVIGATION_STREAM, AudioStreamChoice.normalize(value)) }
 
+    /** 通话（对方的声音）那一路放到车机的哪个声道：自动（默认）或 1～40 号，见 [AudioStreamChoice]。 */
+    var callStream: Int
+        get() = AudioStreamChoice.normalize(prefs.getInt(KEY_CALL_STREAM, AudioStreamChoice.AUTO))
+        set(value) = prefs.edit { putInt(KEY_CALL_STREAM, AudioStreamChoice.normalize(value)) }
+
+    /**
+     * 导航播报的增益（dB）：0 为原样，往上 1～[MAX_NAVIGATION_GAIN_DB]。只认 [NAVIGATION_GAIN_CHOICES] 里的值。
+     *
+     * 车机导航声道的音量归车机管，很多改装主板那一档偏小；这里在车机侧把导航那一路的电平抬高，
+     * 不动车机的音量档。超过满幅的部分由播放器的软限幅渐近压缩，不会硬破音。
+     */
+    var navigationGainDb: Int
+        get() = prefs.getInt(KEY_NAVIGATION_GAIN, 0).takeIf { it in NAVIGATION_GAIN_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_NAVIGATION_GAIN, if (value in NAVIGATION_GAIN_CHOICES) value else 0) }
+
+    /**
+     * 通话时对方的声音压低多少 dB（0 为不压，最大 [MAX_CALL_ATTENUATION_DB]）。只认 [CALL_ATTENUATION_CHOICES] 里的值。
+     *
+     * 车机通话音量是给车主自己说话准备的，对方的声音常常偏大；这里只把对方那一路调低，车机麦克风送出去的音量不变。
+     */
+    var callAttenuationDb: Int
+        get() = prefs.getInt(KEY_CALL_ATTENUATION, 0).takeIf { it in CALL_ATTENUATION_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_CALL_ATTENUATION, if (value in CALL_ATTENUATION_CHOICES) value else 0) }
+
+    /** 导航增益的倍数（1.0 = 原样），传给播放器。 */
+    val navigationGainFactor: Float get() = dbToFactor(navigationGainDb)
+
+    /** 通话时对方声音的倍数（1.0 = 原样，越小越小声），传给播放器。 */
+    val callAttenuationFactor: Float get() = dbToFactor(-callAttenuationDb)
+
+    private fun dbToFactor(db: Int): Float = if (db == 0) 1f else Math.pow(10.0, db / 20.0).toFloat()
+
     /**
      * 左声道的补偿倍数（%）：车机左声道功放偏小时把它放大，100 为原样。
      * 手机送来的立体声两声道电平一样，左右不平衡出在车机放大器上，只能在车机侧补。
@@ -223,12 +255,13 @@ class AudioPreferences(context: Context) {
         null
     }
 
-    /** 下一次连接的播放参数：缓冲默认最低，加上声音延后；音乐、导航各放到哪个声道。 */
+    /** 下一次连接的播放参数：缓冲默认最低，加上声音延后；音乐、导航、通话各放到哪个声道。 */
     fun playbackTuning(): AudioTuning = AudioTuning(
         extraDelayMillis = delayMillis,
         lowLatency = lowLatency,
         mediaStream = mediaStream,
         navigationStream = navigationStream,
+        callStream = callStream,
     )
 
     companion object {
@@ -240,6 +273,14 @@ class AudioPreferences(context: Context) {
 
         /** 均衡的档位（dB）。+6dB 往上容易和左声道补偿叠加削波，不再给更大。 */
         val EQ_CHOICES = listOf(-6, -4, -2, 0, 2, 4, 6)
+
+        /** 导航增益的档位（dB）。再大就和均衡、左声道补偿叠加到满是限幅了。 */
+        val NAVIGATION_GAIN_CHOICES = listOf(0, 3, 6, 9, 12, 15, 18, 24)
+        const val MAX_NAVIGATION_GAIN_DB = 24
+
+        /** 通话时对方声音压低的档位（dB）。压太多听不清对方说话。 */
+        val CALL_ATTENUATION_CHOICES = listOf(0, 3, 6, 9, 12, 15, 18)
+        const val MAX_CALL_ATTENUATION_DB = 18
 
         /** 记录的读改写在协议线程和界面线程上都会发生。 */
         private val LOCK = Any()
@@ -263,6 +304,9 @@ class AudioPreferences(context: Context) {
         private const val KEY_LOW_LATENCY = "debug_low_latency"
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"
+        private const val KEY_CALL_STREAM = "call_stream"
+        private const val KEY_NAVIGATION_GAIN = "navigation_gain_db"
+        private const val KEY_CALL_ATTENUATION = "call_attenuation_db"
         private const val KEY_STREAM_AUTO_MIGRATED = "stream_auto_migrated_v1"
         private const val KEY_NAV_STREAM_MIGRATED = "nav_stream_11_migrated_v1"
         private const val KEY_NAV_STREAM_AUTO_RESET = "nav_stream_auto_reset_v423"

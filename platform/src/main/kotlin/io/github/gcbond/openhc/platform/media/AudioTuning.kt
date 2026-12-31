@@ -7,7 +7,7 @@ package io.github.gcbond.openhc.platform.media
  * （起播 60ms、削峰 80ms 在真机上会偶尔放空，所以各加了 20ms。）
  * 「声音延后」[extraDelayMillis] 加在起播门槛、削峰目标和硬上限上：在最低配置之上多攒这么多，声音整体往后挪。
  * 无线垫底 [cushionMillis] 同样加在这三处，见 [withCushion]。
- * 另外带着媒体、导航两路各放到哪个声道（[AudioStreamChoice]，默认自动），建音轨时用（[streamFor]）。
+ * 另外带着媒体、导航、通话三路各放到哪个声道（[AudioStreamChoice]，默认自动），建音轨时用（[streamFor]）。
  */
 class AudioTuning(
     /** 攒够这么多才开始放（欠载后重新起播也用它）。 */
@@ -36,6 +36,11 @@ class AudioTuning(
     val mediaStream: Int = AudioStreamChoice.AUTO,
     /** 导航播报那一路放到哪个声道（[AudioStreamChoice]）。 */
     val navigationStream: Int = AudioStreamChoice.AUTO,
+    /**
+     * 通话（电话、微信语音里对方的声音）那一路放到哪个声道（[AudioStreamChoice]）。默认自动，即 `USAGE_VOICE_COMMUNICATION`。
+     * 有的改装主板把通话音轨按老式流类型路由，只有指定声道号才走全车喇叭；平时保持自动。
+     */
+    val callStream: Int = AudioStreamChoice.AUTO,
 ) {
     init {
         require(startMillis > 0 && startMillis <= targetMillis && targetMillis <= maxMillis) { "要求 0 < 起播 ≤ 削峰目标 ≤ 上限" }
@@ -46,13 +51,15 @@ class AudioTuning(
         require(cushionMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "无线垫底超出范围: $cushionMillis" }
         require(AudioStreamChoice.normalize(mediaStream) == mediaStream) { "音乐声道超出范围: $mediaStream" }
         require(AudioStreamChoice.normalize(navigationStream) == navigationStream) { "导航声道超出范围: $navigationStream" }
+        require(AudioStreamChoice.normalize(callStream) == callStream) { "通话声道超出范围: $callStream" }
     }
 
-    /** 这一路放到哪个声道：只有媒体和导航能指定，提示音、通话、铃声一律自动。 */
+    /** 这一路放到哪个声道：媒体、导航、通话能指定，提示音、铃声一律自动。 */
     fun streamFor(usage: AudioUsage): Int = when (usage) {
         AudioUsage.MEDIA -> mediaStream
         AudioUsage.NAVIGATION -> navigationStream
-        AudioUsage.ASSISTANT, AudioUsage.CALL, AudioUsage.RINGTONE -> AudioStreamChoice.AUTO
+        AudioUsage.CALL -> callStream
+        AudioUsage.ASSISTANT, AudioUsage.RINGTONE -> AudioStreamChoice.AUTO
     }
 
     fun startFrames(sampleRate: Int): Int = framesFor(sampleRate, startMillis + added)
@@ -69,7 +76,7 @@ class AudioTuning(
      */
     fun withCushion(millis: Int): AudioTuning = AudioTuning(
         startMillis, targetMillis, maxMillis, trimHoldMillis, trimSpacingMillis, trimStepMillis, startWindowMillis,
-        trackMillis, extraDelayMillis, millis, lowLatency, mediaStream, navigationStream,
+        trackMillis, extraDelayMillis, millis, lowLatency, mediaStream, navigationStream, callStream,
     )
 
     fun trimStepFrames(sampleRate: Int): Int = framesFor(sampleRate, trimStepMillis)
@@ -82,7 +89,7 @@ class AudioTuning(
         "上限 ${maxMillis + added}ms、音轨约 ${trackMillis}ms、声音延后 +${extraDelayMillis}ms、" +
         (if (cushionMillis > 0) "无线垫底 +${cushionMillis}ms、" else "") +
         "低延迟输出${if (lowLatency) "开" else "关"}、音乐声道 ${AudioStreamChoice.label(mediaStream)}、" +
-        "导航声道 ${AudioStreamChoice.label(navigationStream)}"
+        "导航声道 ${AudioStreamChoice.label(navigationStream)}、通话声道 ${AudioStreamChoice.label(callStream)}"
 
     companion object {
         const val MAX_EXTRA_DELAY_MILLIS = 1_000

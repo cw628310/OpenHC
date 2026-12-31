@@ -42,6 +42,7 @@ sealed class ResolutionChoice {
  * 声明给手机的画布怎么定。纯逻辑。
  *
  * - 画布：自动时取屏幕实际尺寸（投屏页全屏沉浸，画面铺满整块屏）；宽高向下取偶数（H.264 按宏块编码，奇数边长没意义）。
+ *   再按设置里的「分辨率」百分比等比缩小（[RESOLUTION_CHOICES]，默认 100%）：编码的像素少了、码率省了，车机显示时再放大回屏幕。
  * - DPI：按屏幕 DPI 声明；画布比屏幕小时，车机显示时会把画面放大，DPI 按同样比例缩小，手机界面上的元素在车机屏上
  *   的实际大小就不变。再乘以设置里的「界面大小」百分比：有的车机为了好点按把系统 DPI 设得偏高，大屏上手机界面
  *   显得很大，声明的 DPI 调小后手机按更小的缩放排版，同一屏放得下更多内容；画布和码率不变。缩放比例（density）= DPI / 160。
@@ -62,7 +63,17 @@ object DisplayPlan {
     /** 设置页列出的「界面大小」（声明 DPI 的百分比），第一个是默认。 */
     val UI_SCALE_CHOICES: List<Int> = listOf(100, 85, 75, 65)
 
+    /**
+     * 设置页列出的「分辨率」（画布按屏幕实际尺寸的百分比缩放），第一个是默认。
+     *
+     * 按屏幕尺寸等比缩：100% 就是屏幕实际像素（投屏页全屏时铺满整块屏），往下一档档变小，车机显示时再等比放大回屏幕，
+     * 编码的像素少了、码率也就省了。小屏车机上字太小、或者画面明显卡顿时可以降一档试。
+     */
+    val RESOLUTION_CHOICES: List<Int> = listOf(100, 90, 80, 75, 66, 50)
+
     const val DEFAULT_UI_SCALE = 100
+
+    const val DEFAULT_RESOLUTION_PERCENT = 100
 
     private const val BASE_DPI = 160.0
     private const val MIN_DPI = 60
@@ -74,21 +85,23 @@ object DisplayPlan {
     const val MIN_GOP = 30
     const val MAX_GOP = 600
 
-    /** [uiScalePercent]：界面大小，见 [UI_SCALE_CHOICES]；只能缩小（1～100）。 */
+    /** [uiScalePercent]：界面大小；[resolutionPercent]：画布按屏幕尺寸缩小的百分比。都见 [UI_SCALE_CHOICES]、[RESOLUTION_CHOICES]。 */
     fun resolve(
         screen: ScreenSpec,
         resolution: ResolutionChoice,
         fpsSetting: Int,
         uiScalePercent: Int = DEFAULT_UI_SCALE,
+        resolutionPercent: Int = DEFAULT_RESOLUTION_PERCENT,
     ): DisplaySettings {
         require(screen.width > 0 && screen.height > 0 && screen.densityDpi > 0 && screen.autoFps > 0) { "屏幕参数非法: $screen" }
         require(uiScalePercent in 1..100) { "界面大小只能是 1～100%: $uiScalePercent" }
+        require(resolutionPercent in 1..100) { "分辨率只能是 1～100%: $resolutionPercent" }
         val (rawW, rawH) = when (resolution) {
             ResolutionChoice.Auto -> screen.width to screen.height
             is ResolutionChoice.Fixed -> resolution.width to resolution.height
         }
-        val width = even(rawW)
-        val height = even(rawH)
+        val width = even(rawW.toLong() * resolutionPercent / 100)
+        val height = even(rawH.toLong() * resolutionPercent / 100)
         // 车机把画面等比放大到屏幕上的倍数。
         val displayScale = minOf(screen.width.toDouble() / width, screen.height.toDouble() / height)
         val dpi = max(MIN_DPI, (screen.densityDpi / displayScale * uiScalePercent / 100.0).roundToInt())
@@ -115,5 +128,5 @@ object DisplayPlan {
         return (fps.toLong() * KEY_FRAME_SECONDS).coerceIn(MIN_GOP.toLong(), MAX_GOP.toLong()).toInt()
     }
 
-    private fun even(value: Int): Int = max(2, value and 1.inv())
+    private fun even(value: Long): Int = max(2, value.toInt() and 1.inv())
 }

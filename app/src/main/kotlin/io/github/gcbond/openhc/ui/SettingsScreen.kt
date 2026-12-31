@@ -148,6 +148,7 @@ internal fun SettingsScreen(
 /** 设置的分类：左边目录的一项，对应一个分组。 */
 private enum class SettingsCategory(val label: Int) {
     PICTURE(R.string.settings_group_picture),
+    SOUND(R.string.settings_group_sound),
     CONNECTION(R.string.settings_group_connection),
     STARTUP(R.string.settings_boot_title),
     KEYS(R.string.settings_media_keys),
@@ -156,6 +157,7 @@ private enum class SettingsCategory(val label: Int) {
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.PICTURE -> Glyphs.Monitor
+    SettingsCategory.SOUND -> Glyphs.Speaker
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.STARTUP -> Glyphs.Power
     SettingsCategory.KEYS -> Glyphs.Wheel
@@ -175,8 +177,10 @@ private fun CategoryContent(
 ) {
     when (category) {
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
+        SettingsCategory.SOUND -> AudioSettingsSection()
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
             WiredOnlySetting(wireless)
+            PreferWiredSetting(wireless)
             QuickConnectSetting(wireless)
             WirelessModeSetting(wireless)
             BluetoothAddressSection(settings, systemBluetoothAddress, onReadCandidates)

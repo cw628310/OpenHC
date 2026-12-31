@@ -39,6 +39,12 @@ class AudioPlayer(
     private val bassMb: Int = 0,
     private val midMb: Int = 0,
     private val trebleMb: Int = 0,
+
+    /**
+     * 整路增益（1.0 = 原样），左右两声道一起乘。导航增益（大于 1）和通话时对方的声音（小于 1）都用它，
+     * 只在车机侧改电平，不动车机的通话音量。超过满幅的部分由 [softClip] 渐近压缩，不会硬破音。
+     */
+    private val gain: Float = 1f,
 ) : Closeable {
 
     enum class Encoding { PCM_16, AAC }
@@ -385,12 +391,13 @@ class AudioPlayer(
         var buf = data
         var from = offset
         var size = length
-        // 左声道补偿：数据可能是复用的解码缓冲（AAC 路径），不能就地改，先复制到自己的暂存区。
-        val gain = leftGain
-        if (gain != 1f && trackChannels == 2 && size >= 4) {
+        // 左声道补偿 + 整路增益：数据可能是复用的解码缓冲（AAC 路径），不能就地改，先复制到自己的暂存区。
+        val left = leftGain
+        val whole = gain
+        if ((left != 1f || whole != 1f) && size >= 2) {
             if (balanceScratch.size < size) balanceScratch = ByteArray(size)
             System.arraycopy(data, offset, balanceScratch, 0, size)
-            boostLeft(balanceScratch, size, gain)
+            applyGain(balanceScratch, size, if (trackChannels == 2) left else 1f, whole)
             buf = balanceScratch
             from = 0
             size = length
@@ -409,17 +416,26 @@ class AudioPlayer(
     }
 
     /**
-     * 把 16 位小端立体声数据的左声道乘上 [gain]，然后**左右两声道都过软限幅**（就地改）。
+     * 把 16 位小端数据的两声道各乘上 [bothScale]，左声道再乘 [leftScale]，然后**都过软限幅**（就地改）。
      * 补偿会推高电平，硬削波在大音量时是破音；软限幅在接近满幅时渐近压缩，听感只是略闷而不是破。
      * 尾部不足一帧的字节不动。
      */
-    private fun boostLeft(data: ByteArray, length: Int, gain: Float) {
+    private fun applyGain(data: ByteArray, length: Int, leftScale: Float, bothScale: Float) {
+        if (trackChannels == 1) {
+            var i = 0
+            while (i + 1 < length) {
+                val value = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
+                writeSample(data, i, softClip((value * bothScale).toInt()))
+                i += 2
+            }
+            return
+        }
         var i = 0
         while (i + 3 < length) {
             val left = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
             val right = ((data[i + 3].toInt() shl 8) or (data[i + 2].toInt() and 0xFF)).toShort().toInt()
-            writeSample(data, i, softClip((left * gain).toInt()))
-            writeSample(data, i + 2, softClip(right))
+            writeSample(data, i, softClip((left * bothScale * leftScale).toInt()))
+            writeSample(data, i + 2, softClip((right * bothScale).toInt()))
             i += 4
         }
     }

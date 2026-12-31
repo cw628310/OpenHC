@@ -1,5 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 设置页：声音 -->
+    <string name="settings_group_sound">声音</string>
+    <string name="settings_audio_nav_gain">导航增益</string>
+    <string name="settings_audio_nav_gain_summary">导航播报比音乐小、听不清时往上调</string>
+    <string name="settings_audio_nav_gain_off">原样</string>
+    <string name="settings_audio_nav_gain_item">+%1$d dB</string>
+    <string name="settings_audio_nav_gain_hint">只把导航（含语音助手播报）那一路在车机侧放大，不动车机的音量档，也不影响音乐。超过满幅的部分会平滑压住，不会硬破音；和均衡一起开时，大音量下可能发闷，退一档即可。下次连接生效。</string>
+    <string name="settings_audio_call_stream">通话声道</string>
+    <string name="settings_audio_call_stream_summary">打电话、语音时对方的声音放到车机的哪个声道</string>
+    <string name="settings_audio_call_stream_item">%1$d 号</string>
+    <string name="settings_audio_call_stream_hint">一般留「自动」（标准通话音轨）。通话声音跑到个别喇叭、或者通话音量和车机其他声音连在一起时，换一个号试试。下次连接生效。</string>
+    <string name="settings_audio_call_attenuation">通话时对方的声音</string>
+    <string name="settings_audio_call_attenuation_summary">对方说话太吵、或者音乐被压得太狠时，把对方的声音调小</string>
+    <string name="settings_audio_call_attenuation_off">不压</string>
+    <string name="settings_audio_call_attenuation_item">−%1$d dB</string>
+    <string name="settings_audio_call_attenuation_hint">只压对方那一路，车机麦克风送出去的声音不变，对方听你说话的音量也不变。压太多会听不清对方，一般不超过 −6 dB。下次连接生效。</string>
+
     <!-- 设置页：声音（实验） -->
     <string name="settings_audio">声音（实验）</string>
     <string name="settings_audio_enabled">把手机的声音放到车机上</string>

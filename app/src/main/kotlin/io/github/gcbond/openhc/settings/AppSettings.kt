@@ -21,6 +21,12 @@ class AppSettings(context: Context) {
             ?: DisplayPlan.DEFAULT_UI_SCALE
         set(value) = prefs.edit { putInt(KEY_UI_SCALE, value) }
 
+    /** 「分辨率」：声明给手机的画布按屏幕尺寸的百分比缩放（1～100），只认设置页列出的档位。下次连接生效。 */
+    var resolutionPercent: Int
+        get() = prefs.getInt(KEY_RESOLUTION, DisplayPlan.DEFAULT_RESOLUTION_PERCENT)
+            .takeIf { it in DisplayPlan.RESOLUTION_CHOICES } ?: DisplayPlan.DEFAULT_RESOLUTION_PERCENT
+        set(value) = prefs.edit { putInt(KEY_RESOLUTION, value) }
+
     /** 用户手填的车机蓝牙地址（原样保存，用的时候再校验）；没填为 null。 */
     var manualBluetoothAddress: String?
         get() = prefs.getString(KEY_MANUAL_BT, null)?.takeIf { it.isNotBlank() }
@@ -58,6 +64,7 @@ class AppSettings(context: Context) {
         const val FILE = "openhc-settings"
         const val KEY_FPS = "fps"
         const val KEY_UI_SCALE = "ui_scale_percent"
+        const val KEY_RESOLUTION = "resolution_percent"
         const val KEY_MANUAL_BT = "manual_bluetooth_address"
         const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"

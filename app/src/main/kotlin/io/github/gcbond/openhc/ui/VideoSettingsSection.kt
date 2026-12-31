@@ -14,7 +14,7 @@ import io.github.gcbond.openhc.connection.ScreenSpec
 import io.github.gcbond.openhc.settings.AppSettings
 
 /**
- * 设置页「画面」一组：帧率、界面大小、清晰度、全屏显示。分辨率不给选，一律按屏幕实际尺寸。改动在下次连接时生效。
+ * 设置页「画面」一组：帧率、界面大小、分辨率、清晰度、全屏显示。改动在下次连接时生效。
  * 新的画面设置做成一行（[ChoiceRow] / [SwitchRow]）放进这一组。
  */
 @Composable
@@ -22,6 +22,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
         FpsSetting(settings, screen)
         UiScaleSetting(settings)
+        ResolutionSetting(settings, screen)
         ClaritySettingsSection()
         FullScreenSetting(settings)
     }
@@ -66,8 +67,33 @@ internal fun UiScaleSetting(settings: AppSettings) {
     }
 }
 
-/** 「全屏显示」开关：关掉后保留底部导航栏，画面让出它的位置。改动在下次连接时生效。 */
+/**
+ * 分辨率：声明给手机的画布按屏幕尺寸的百分比缩放（[DisplayPlan.RESOLUTION_CHOICES]），100% 就是屏幕实际像素。
+ * 车机显示时等比放大回屏幕，所以降一档的代价是画面略软，换来的是编码像素和码率都变少。下次连接生效。
+ */
 @Composable
+internal fun ResolutionSetting(settings: AppSettings, screen: ScreenSpec) {
+    var percent by remember { mutableIntStateOf(settings.resolutionPercent) }
+    val values = DisplayPlan.RESOLUTION_CHOICES
+    ChoiceRow(
+        title = stringResource(R.string.settings_resolution),
+        summary = stringResource(R.string.settings_resolution_summary),
+        options = values.map { "$it%" },
+        selected = values.indexOf(percent).coerceAtLeast(0),
+        description = stringResource(
+            R.string.settings_resolution_hint,
+            (screen.width.toLong() * percent / 100).toInt(),
+            (screen.height.toLong() * percent / 100).toInt(),
+            screen.width,
+            screen.height,
+        ),
+    ) { index ->
+        percent = values[index]
+        settings.resolutionPercent = values[index]
+    }
+}
+
+/** 「全屏显示」开关：关掉后保留底部导航栏，画面让出它的位置。改动在下次连接时生效。 */@Composable
 internal fun FullScreenSetting(settings: AppSettings) {
     var on by remember { mutableStateOf(settings.fullScreen) }
     SwitchRow(
